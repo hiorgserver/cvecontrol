@@ -8,6 +8,7 @@
 /inventar*.json
 !/inventar.beispiel.json
 /produkte.json
+/stacks.json
 /bericht*
 *.neu
 

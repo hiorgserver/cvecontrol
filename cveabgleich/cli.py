@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from . import arcane, match, report
+from . import arcane, match, report, stacks, tags
 from . import versions as V
 from .env import load_env
 from .images import split_image
@@ -31,8 +31,11 @@ def load_inventory(path):
     return data.get("eintraege", []), ["Inventar: %s, Stand %s" % (path, data.get("stand", "?"))] + data.get("hinweise", [])
 
 
-def grouped(inventory, mapping):
-    """Gleiche Anwendung in gleicher Version ist ein Upgrade, auch auf mehreren Servern oder in mehreren Images."""
+def grouped(inventory, mapping, together=()):
+    """Gleiche Anwendung in gleicher Version und gleichem Stack ist ein Upgrade, auch auf mehreren Servern.
+
+    together: (Server, Stack), die als Ganzes aktualisiert werden und daher je Server getrennt bleiben.
+    """
     groups = {}
     for e in inventory:
         repo, tag = split_image(e.get("image", ""))
@@ -42,14 +45,17 @@ def grouped(inventory, mapping):
         version = str(e.get("version") or tag or "")
         products = tuple(sorted((rule.get("produkte") or []) + (rule.get("sammel") or [])))
         ident = (products or repo, V.parse(version, lenient=True) or version, bool(e.get("veraltet")))
-        server, notes = e.get("server", "-"), row_notes(e)
+        server, stack, notes = e.get("server", "-"), e.get("stack"), row_notes(e)
+        if stack:
+            ident += (stack, tag, server if (server, stack) in together else None)
         g = groups.get(ident)
         if g is None:
-            groups[ident] = dict(e, name=rule.get("name") or e.get("name") or repo, repo=repo, rule=rule,
-                                 version=version, servers=[server], notes=notes)
+            groups[ident] = dict(e, name=rule.get("name") or e.get("name") or repo, repo=repo, tag=tag, rule=rule,
+                                 version=version, servers=[server], notes=notes, dienste=list(e.get("dienste") or []))
             continue
         if server not in g["servers"]:
             g["servers"].append(server)
+        g["dienste"] += [d for d in e.get("dienste") or [] if d not in g["dienste"]]
         g["notes"] += [n for n in notes if n not in g["notes"]]
         if e.get("neueste") and not g.get("neueste"):
             g["neueste"] = e["neueste"]
@@ -90,13 +96,23 @@ def row_notes(entry):
     return out
 
 
-def evaluate(store, inventory, mapping, offline=False, log=print):
+def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None):
     rows, cache = [], {}
-    for entry in grouped(inventory, mapping):
+    members = {}
+    for e in inventory:
+        if e.get("stack"):
+            members.setdefault((e.get("server", "-"), e["stack"]), set()).add(split_image(e.get("image", ""))[0])
+    catalog = catalog or stacks.Catalog()
+    kinds = {k: catalog.find(repos) for k, repos in members.items()}
+    together = {k for k, rule in kinds.items() if rule and rule["art"] == "komplett"}
+    for entry in grouped(inventory, mapping, together):
         repo, rule, version = entry["repo"], entry["rule"], entry["version"]
         k = V.parse(version, lenient=True)
         row = {"name": entry["name"], "server": ", ".join(entry["servers"]), "version": version,
-               "key": k, "notes": entry["notes"],
+               "key": k, "notes": entry["notes"], "stack": entry.get("stack"), "place": (entry["servers"][0], entry.get("stack")),
+               "repo": repo, "tag": entry["tag"], "dienste": entry["dienste"], "arcane": entry.get("arcane"),
+               "image": entry.get("image", ""), "rule": rule, "cands": (),
+               "tag_unbekannt": entry.get("tag_unbekannt"), "ways": [],
                # vom Image selbst genannte Versionen sind vollstaendig, auch zweistellige wie 16.4
                "exact": V.precision(version) >= 3 or entry.get("versionsquelle") in ("Image-Variable", "Image-Label"), "hit": [], "unclear": [], "targets": {}, "total": 0}
         rows.append(row)
@@ -114,14 +130,62 @@ def evaluate(store, inventory, mapping, offline=False, log=print):
             cache[repo] = candidates(store, rule, offline)
             if not cache[repo]:
                 store.problems.append("%s: keine einzige CVE gefunden, Zuordnung prüfen" % repo)
-        cands = cache[repo]
+        cands = row["cands"] = cache[repo]
         latest = V.parse(entry.get("neueste"), lenient=True) if entry.get("neueste") else None
         hit, row["targets"] = match.recommend(cands, k, row["exact"], latest)
         order = lambda c: (-c.points_score, c.id)
         row["hit"] = sorted(hit, key=order)
         row["unclear"] = sorted((c for c in cands if c.status(k, row["exact"]) == match.UNKNOWN), key=order)
         row["total"] = len(cands)
-    return sorted(rows, key=report.sort_key)
+    states, out = {}, []
+    for place, rule in kinds.items():
+        if rule and rule["name"] not in states:
+            log("Prüfe Stack %s ..." % rule["name"])
+            states[rule["name"]] = stacks.upstream(store, rule, offline)
+    alone = [r for r in rows if r["place"] not in together]
+    tags.advise(store, alone, log, offline)
+    for row in alone:
+        rule = kinds.get(row["place"])
+        if row.get("error"):
+            continue
+        apps = sorted(r for r in members.get(row["place"], ()) if stacks.base(r) not in stacks.SIDE)
+        app = rule["name"] if rule else row["stack"] if apps else None
+        row["ways"] = stacks.advice(row, rule, rule and states[rule["name"]], app, mapping)
+        advice = tags.sentence(row)
+        if advice and row["hit"]:
+            # der Registry-Stand ist genauer als der allgemeine Rat aus den CVE-Daten
+            row["ways"] = [advice] + [w for w in row["ways"] if not w.startswith(("Tag im Compose", "Abwarten oder"))]
+    for place in together:
+        parts = sorted((r for r in rows if r["place"] == place), key=report.sort_key)
+        if parts:
+            out.append(stacks.bundle(kinds[place], states[kinds[place]["name"]], parts, mapping))
+    out += alone
+    return sorted(out, key=report.sort_key)
+
+
+def tag_rows(store, inventory, mapping, offline, log, catalog):
+    """Alle einzeln gepflegten Container, auch solche ohne CVE-Zuordnung, je Server und Stack."""
+    rows = [r for r in evaluate(store, inventory, mapping, offline, log, catalog) if not r.get("parts")]
+    done, by = [], {(r["repo"], r["tag"], r["version"]): r for r in rows}
+    whole = {(e.get("server"), e.get("stack")) for e in inventory if e.get("stack")}
+    whole = {p for p in whole if (catalog.find({split_image(e["image"])[0] for e in inventory
+                                                if (e.get("server"), e.get("stack")) == p}) or {}).get("art") == "komplett"}
+    loose = []
+    for e in inventory:
+        if (e.get("server"), e.get("stack")) in whole:
+            continue
+        repo, tag = split_image(e["image"])
+        version = str(e.get("version") or tag or "")
+        base = by.get((repo, tag, version)) or {"hit": [], "tagrat": None}
+        row = dict(base, server=e.get("server", "-"), stack=e.get("stack"), image=e["image"], version=e.get("version") or "",
+                   repo=repo, tag=tag, rule=mapping.get(repo), tag_unbekannt=e.get("tag_unbekannt"))
+        if row["rule"] and row["rule"].get("grund") == "eigene Images":
+            continue
+        done.append(row)
+        if (repo, tag, version) not in by:
+            loose.append(row)
+    tags.advise(store, loose, log, offline)
+    return done
 
 
 def candidates(store, rule, offline):
@@ -200,6 +264,7 @@ def main(argv=None):
     ap.add_argument("--daten", default=os.path.expanduser("~/.cache/cve-abgleich"), help="Ordner für Daten und Index")
     ap.add_argument("--inventar", help="Vorgabe: %s, sonst inventar.json" % ARCANE_FILE)
     ap.add_argument("--produkte", default="produkte.json")
+    ap.add_argument("--stacks", default="stacks.json", help="eigene Stack-Regeln, zusätzlich zu den mitgelieferten")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("aktualisieren", help="OpenCVE-Daten laden und indizieren")
     a = sub.add_parser("arcane", help="Inventar aus Arcane lesen (nur lesend)")
@@ -212,6 +277,8 @@ def main(argv=None):
     b.add_argument("--html")
     b.add_argument("--json")
     b.add_argument("--offline", action="store_true", help="nur bereits geladene Daten nutzen")
+    t = sub.add_parser("tags", help="Tags empfehlen, unter denen nur Fehlerkorrekturen ankommen")
+    t.add_argument("--offline", action="store_true", help="nur bereits geladene Daten nutzen")
     args = ap.parse_args(argv)
     log = lambda m: print(m, file=sys.stderr)
     try:
@@ -233,8 +300,13 @@ def main(argv=None):
                         print("  %-55s %d CVEs" % (name, n))
             return 0
         inventory, notes = load_inventory(args.inventar)
+        if args.cmd == "tags":
+            print(tags.as_text(tag_rows(store, inventory, mapping, args.offline, log, stacks.Catalog(load(args.stacks, [])))))
+            for p in store.problems + notes:
+                print("Hinweis: " + p)
+            return 0
         store.problems += notes + hidden(inventory, mapping)
-        rows = evaluate(store, inventory, mapping, args.offline, log)
+        rows = evaluate(store, inventory, mapping, args.offline, log, stacks.Catalog(load(args.stacks, [])))
         stand = store.meta("stand")
         print(report.as_text(rows, store.problems, stand))
         if args.html:

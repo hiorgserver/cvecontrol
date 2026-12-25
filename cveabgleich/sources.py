@@ -21,12 +21,12 @@ class SourceError(Exception):
     pass
 
 
-def fetch_json(url, headers=None, tries=3):
+def fetch_json(url, headers=None, tries=3, read=json.load):
     for attempt in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "cve-abgleich", **(headers or {})})
             with urllib.request.urlopen(req, timeout=40) as resp:
-                return json.load(resp)
+                return read(resp)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
@@ -36,6 +36,10 @@ def fetch_json(url, headers=None, tries=3):
         if attempt < tries - 1:
             time.sleep(3 * (attempt + 1))
     raise SourceError("%s: %s" % (urllib.parse.urlsplit(url).netloc, error))
+
+
+def fetch_text(url):
+    return fetch_json(url, read=lambda resp: resp.read().decode("utf-8"))
 
 
 def _git(repo, *args, **kw):

@@ -107,6 +107,19 @@ class Server(unittest.TestCase):
         self.assertEqual({m for m, _ in self.api.seen}, {"GET"})
         self.assertNotIn("PATH", json.dumps(entries))
 
+    def test_stacks(self):
+        def part(image, service, image_id):
+            c = box(image, service, image_id)
+            c["labels"].update({"com.docker.compose.project": "shop", "com.docker.compose.service": service})
+            return c
+        self.api.agents = [{"id": "0", "name": "a"}]
+        self.api.containers = {"0": [part("x/app:1.0.0", "web", "sha256:1"), part("x/app:1.0.0", "cron", "sha256:1"),
+                                     box("x/app:1.0.0", image_id="sha256:1"), part("sha256:2", "db", "sha256:2")]}
+        self.api.images = {"sha256:2": {"repoDigests": ["postgres@sha256:3"], "config": {"env": ["PG_VERSION=17.11"]}}}
+        got = self.collect()[0]
+        self.assertEqual([(e["stack"], e["dienste"], e.get("tag_unbekannt")) for e in got],
+                         [("shop", ["web", "cron"], None), (None, [], None), ("shop", ["db"], True)])
+
     def test_paging(self):
         self.api.agents = [{"id": "0", "name": "a"}]
         self.api.containers = {"0": [box("x/a%d:1.0.0" % i) for i in range(250)]}

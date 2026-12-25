@@ -198,18 +198,24 @@ def collect(client, log=print, stopped=False):
                 d = detail(image_id) or {}
                 image = ((d.get("repoTags") or []) + (d.get("repoDigests") or []) + [image])[0]
             name = ((c.get("names") or [""])[0]).lstrip("/")
-            same = found.get((image, image_id))
+            stack, service = labels.get("com.docker.compose.project"), labels.get("com.docker.compose.service")
+            same = found.get((image, image_id, stack))
             if same:
                 same["container"].append(name)
+                if service and service not in same["dienste"]:
+                    same["dienste"].append(service)
                 continue
             repo, tag = split_image(image)
             version, source = find_version(repo, tag, labels, lambda i=image_id: detail(i))
             state = update_state(c.get("updateInfo"), version, labels)
-            entry = {"server": server, "name": repo.rsplit("/", 1)[-1], "container": [name], "image": image,
+            entry = {"server": server, "name": repo.rsplit("/", 1)[-1], "stack": stack,
+                     "dienste": [service] if service else [], "container": [name], "image": image,
                      "imageId": image_id, "version": version, "versionsquelle": source, "arcane": state}
+            if (c.get("image") or "sha256:").startswith("sha256:") and not tag:
+                entry["tag_unbekannt"] = True
             if state.get("neueste"):
                 entry["neueste"] = state["neueste"]
-            found[(image, image_id)] = entry
+            found[(image, image_id, stack)] = entry
         entries += found.values()
         if denied:
             notes.append("%s: %d Image-Details nicht lesbar (%s)" % (server, len(denied), denied[0]))

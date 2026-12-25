@@ -41,6 +41,12 @@ python3 -m cveabgleich bericht --html bericht.html
 
 Gibt die Rangliste aus. Weitere Optionen: `--json DATEI`, `--offline`.
 
+```bash
+python3 -m cveabgleich tags
+```
+
+Empfiehlt je Container einen Tag für das Compose, unter dem nur Fehlerkorrekturen ankommen (siehe unten).
+
 ## Arcane einrichten
 
 Gebaut nach dem Quellcode von Arcane 3.5 und getestet gegen eine nachgestellte API; Version 3 ist Voraussetzung.
@@ -86,6 +92,46 @@ vor dem Befehl. Felder:
 - `pruefen`: Text, der statt eines Abgleichs unter „Prüfen“ erscheint, z. B. wenn ein Image anders zählt als das Produkt
 - `sammel`: Sammelnamen eines Herstellers für mehrere Komponenten; Treffer gelten als „unklar“
 
+## Stacks
+
+Container desselben Compose-Projekts gehören zu einem Stack (aus Arcane, von Hand: Feld `stack`). Es gibt drei Fälle:
+
+- **komplett**: Der Hersteller pflegt alle Container gemeinsam, z. B. Sentry, Harbor und OpenCVE. Der Stack steht als
+  ein Eintrag im Bericht. Die Dringlichkeit richtet sich danach, was das aktuelle Release des Herstellers behebt.
+  Behebt es nichts, steht der Stack unter „Wartet auf Hersteller“.
+- **vorlage**: Der Hersteller veröffentlicht ein Compose-Beispiel, z. B. Zammad oder Cal.com. Datenbank und Cache
+  bleiben eigene Einträge, mit dem Hinweis, welche Version die aktuelle Vorlage nutzt.
+- **ohne Regel**: Jeder Container ist ein eigener Eintrag.
+
+Zu einzelnen Containern steht dabei, ob es genügt, das Image neu zu ziehen (beweglicher Tag wie `postgres:16`), oder ob
+der Tag im Compose geändert werden muss (`postgres:16.3`).
+
+Die mitgelieferten Regeln stehen in [cveabgleich/stacks.json](cveabgleich/stacks.json). Eigene Regeln im selben Format
+in `stacks.json` haben Vorrang; diese Datei bleibt lokal.
+
+## Tags für automatische Patches
+
+Der Befehl `tags` liest die Tags aus der Registry und empfiehlt den Versionszweig, z. B. `traefik:v3.7` oder `postgres:16`.
+Bei PostgreSQL ist die zweite Stelle die Patch-Version, daher genügt dort die Hauptversion.
+
+- Die Variante (`-alpine`) bleibt erhalten.
+- Ein Tag wird nur empfohlen, wenn er in der Registry auf die neueste Version seines Zweigs zeigt.
+- Behebt ein anderer Zweig mehr Lücken, wird dieser vorgeschlagen. Ein Wechsel der Hauptversion steht getrennt dabei.
+- Gibt es keinen solchen Tag, nennt der Befehl Arcane-Labels. Arcane sucht dann selbst nach neuen Patch-Versionen
+  und ändert den Tag im Compose. Das setzt voraus, dass Arcane das Projekt verwaltet.
+
+Abgefragt werden nur öffentliche Registries (Docker Hub, GHCR, Quay, GitLab, n8n), ohne Anmeldung. Für Images aus einem
+eigenen Proxy trägst du in `produkte.json` das Original ein: `"quelle": "docker.io/library/postgres"`.
+
+In Arcane empfiehlt sich dazu der Auto-Update-Modus `include`. Dann werden nur Container aktualisiert, die dieses Label tragen:
+
+```yaml
+labels:
+  com.getarcaneapp.arcane.updater: "true"
+```
+
+Im Modus `exclude` (Vorgabe) aktualisiert Arcane alle Container, auch einzelne Bestandteile von Stacks wie Sentry.
+
 ## So wird entschieden
 
 Der Eintrag des Melders (MITRE) und NVD werden getrennt ausgewertet. Die Versionsbereiche von OpenCVE
@@ -100,6 +146,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | Sofort | laut KEV oder CISA aktiv ausgenutzt |
 | Diese Woche | CVSS ab 9, EPSS ab 10 %, oder CVSS ab 7 und ohne Login über das Netz angreifbar |
 | Regulär | übrige Upgrades mit Fix |
+| Wartet auf Hersteller | komplett gepflegter Stack, dessen aktuelles Release keine der Lücken behebt |
 | Kein Fix bekannt | betroffen, aber keine behobene Version in den Daten |
 | Prüfen | nur unklare Treffer, fehlende Zuordnung oder Version |
 
@@ -109,7 +156,9 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 - „nach 1.4“ heißt: Die Quelle nennt nur die letzte betroffene Version, nicht die behobene.
 - Zielversionen stammen aus den CVE-Daten. Ob dazu ein Image existiert, wird nicht geprüft.
   Bei Nextcloud nennen die Daten zum Beispiel auch vierstellige Versionen, die es nur in der Enterprise-Ausgabe gibt.
-- Übertragen werden nur Produktnamen (an NVD) und CVE-Nummern (an MITRE), keine Server- oder Versionsdaten.
+- Lokale Abweichungen vom Compose des Herstellers (Override-Dateien) werden nicht berücksichtigt.
+- Übertragen werden nur Produktnamen (an NVD) und CVE-Nummern (an MITRE), von GitHub werden die Compose-Dateien
+  der erkannten Stacks geladen; keine Server- oder Versionsdaten.
 - NVD drosselt Anfragen. Ein kostenloser Schlüssel in `NVD_API_KEY` beschleunigt den Lauf.
 
 ## Tests
