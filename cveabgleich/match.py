@@ -77,7 +77,10 @@ def from_mitre(record, products, aliases=()):
             for status, r in segments:
                 (st.affected if status == "affected" else st.unaffected).append(r)
         if default == "affected" and used:
-            st.default = "affected"
+            # Wer nur betroffene Bereiche nennt, meint mit dem Standard nicht "alles andere auch":
+            # sonst waere selbst die reparierte Version betroffen. Dann entscheiden die uebrigen Quellen.
+            limits = any(v.get("status") == "unaffected" or v.get("changes") for v in versions)
+            st.default = "affected" if limits or st.default == "affected" else "unknown"
         elif default == "unknown" and st.default is None:
             st.default = "unknown"
     # 'Version 1.2.3' ohne Bereich, obwohl der Text 'und aelter' sagt: nicht als Entwarnung werten.

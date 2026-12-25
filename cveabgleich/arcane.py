@@ -109,7 +109,8 @@ def _fits(tag, version):
 def _own_label(labels):
     """Versions-Label des Images, sofern es nicht vom Grundimage geerbt ist."""
     names = {str(labels.get(OCI + n) or "").lower().split(":")[0] for n in ("ref.name", "title")}
-    version = str(labels.get(OCI + "version") or "")
+    version = str(labels.get("com.clickhouse.build.version") or labels.get(OCI + "version")
+                  or labels.get("org.label-schema.version") or "")
     # 22.04 und 24.04 stammen fast immer von Ubuntu, auch wenn der Name ueberschrieben wurde
     return None if names & _BASES or re.match(r"^\d\d\.(04|10)$", version) else version or None
 
@@ -127,12 +128,13 @@ def _env_version(repo, env):
 
 def find_version(repo, tag, labels, detail):
     """(Version, Quelle). detail() holt die Image-Details nur bei Bedarf."""
-    if V.parse(tag, True) and V.precision(tag) >= 3:
+    dated = re.match(r"^20\d\d\.\d\d\.\d\d$", tag)  # evtl. nur das Baudatum
+    if V.parse(tag, True) and V.precision(tag) >= 3 and not dated:
         return tag, "Tag"
     config = (detail() or {}).get("config") or {}
     for value, source in ((_env_version(repo, config.get("env")), "Image-Variable"),
                           (_own_label({**labels, **(config.get("labels") or {})}), "Image-Label")):
-        if value and _fits(tag, value) and V.precision(value) >= max(2, V.precision(tag)):
+        if value and (dated or _fits(tag, value)) and V.parse(value, True) and V.precision(value) >= max(2, V.precision(tag)):
             return value, source
     return (tag, "Tag") if V.parse(tag, True) else (None, None)
 

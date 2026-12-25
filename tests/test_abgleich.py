@@ -62,6 +62,22 @@ class Versions(unittest.TestCase):
         for t in ("n/a", "commit abc", "< 1.2 (hotfix)", "see advisory"):
             self.assertFalse(V.parse_expr(t)[1], t)
 
+    def test_release_stamps(self):
+        r, ok = V.parse_expr("< RELEASE.2025-04-03T14-56-28Z")
+        self.assertTrue(ok)
+        self.assertEqual([V.contains(r[0], P(v)) for v in ("RELEASE.2025-04-02T00-00-00Z", "2025-04-22t22-12-26z")],
+                         [True, False])
+        self.assertEqual(V.show(P("RELEASE.2025-04-22T22-12-00Z")), "RELEASE.2025-04-22T22-12-00Z")
+
+    def test_default_affected_with_bounded_ranges(self):
+        def verdict(version, *versions):
+            item = {"vendor": "v", "product": "p", "defaultStatus": "affected", "versions": list(versions)}
+            return match.from_mitre({"cna": {"affected": [item]}}, {"v/p"}).verdict(P(version))
+        hit = {"status": "affected", "version": "26.8", "lessThan": "26.8.36.3-lts", "versionType": "custom"}
+        self.assertEqual(verdict("26.8.36.2", hit), match.YES)
+        self.assertEqual(verdict("26.8.36.3", hit), match.UNKNOWN)
+        self.assertEqual(verdict("26.8.36.3", {"status": "unaffected", "version": "27.0"}), match.YES)
+
     def test_interval(self):
         r, ok = V.parse_interval("[1.0,2.0)|[3.0,3.5]")
         self.assertTrue(ok)

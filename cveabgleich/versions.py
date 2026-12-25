@@ -15,6 +15,9 @@ _PRE_RE = re.compile(r"^[-_.]?(nightly|canary|next|preview|alpha|beta|milestone|
 _POST_RE = re.compile(r"^[-_.]?(?:p|pl|patch|sp)(\d+)(?![a-z])", re.I)
 _NEUTRAL = re.compile(r"^(?:[-_.]?(?:final|release|stable|ga|lts|ce|ee))?(?:\+.*)?$", re.I)
 
+# MinIO: RELEASE.2025-04-22T22-12-26Z
+_STAMP = re.compile(r"^(?:release\.)?(20\d\d)-(\d\d)-(\d\d)t(\d\d)-(\d\d)-(\d\d)z$", re.I)
+
 Range = namedtuple("Range", "lo lo_inc hi hi_inc")  # None = offen
 EVERYTHING = Range(None, True, None, True)
 
@@ -28,6 +31,9 @@ def key(nums, stage=0, n=0):
 
 def parse(text, lenient=False):
     """Vergleichsschluessel oder None. lenient ignoriert Image-Varianten wie -alpine."""
+    stamp = _STAMP.match(str(text or "").strip())
+    if stamp:
+        return key(int(x) for x in stamp.groups())
     m = _VERSION.match(str(text or "").strip())
     if not m:
         return None
@@ -50,6 +56,8 @@ def parse(text, lenient=False):
 
 
 def precision(text):
+    if _STAMP.match(str(text or "").strip()):
+        return 6
     m = _VERSION.match(str(text or "").strip())
     return len(m.group(1).split(".")) if m else 0
 
@@ -102,7 +110,7 @@ def _range(lo, lo_inc, hi, hi_inc):
     return Range(l, lo_inc, h, inc) if ok1 and ok2 else None
 
 
-_V = r"v?\d[\w.*+-]*"
+_V = r"(?:release\.|v)?\d[\w.*+-]*"
 _CMP = re.compile(r"(<=|>=|<|>|==?|\u2264|\u2265)\s*(%s)" % _V)
 
 
@@ -196,6 +204,8 @@ def show(k):
     nums, stage, n = k
     if INF in nums:
         return ".".join(str(x) for x in nums[:-1]) + ".*"
+    if len(nums) >= 3 and nums[0] >= 2000 and len(nums) > 4:  # Zeitstempel
+        return "RELEASE.%04d-%02d-%02dT%02d-%02d-%02dZ" % (nums + (0,) * (6 - len(nums)))
     s = ".".join(str(x) for x in (nums if len(nums) > 1 else nums + (0,)))
     whole = int(n)
     if stage < 0:

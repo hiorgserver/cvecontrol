@@ -31,19 +31,40 @@ def load_inventory(path):
     return data.get("eintraege", []), ["Inventar: %s, Stand %s" % (path, data.get("stand", "?"))] + data.get("hinweise", [])
 
 
-def grouped(inventory):
-    """Gleiche Version auf mehreren Servern ist ein Upgrade, also eine Zeile."""
+def grouped(inventory, mapping):
+    """Gleiche Anwendung in gleicher Version ist ein Upgrade, auch auf mehreren Servern oder in mehreren Images."""
     groups = {}
     for e in inventory:
-        arc = e.get("arcane") or {}
-        ident = (e.get("image"), e.get("version"), e.get("neueste"), arc.get("status"), bool(e.get("veraltet")))
-        if ident in groups:
-            servers = groups[ident]["server"].split(", ")
-            if e.get("server", "-") not in servers:
-                groups[ident]["server"] = ", ".join(servers + [e.get("server", "-")])
-        else:
-            groups[ident] = dict(e, server=e.get("server", "-"))
+        repo, tag = split_image(e.get("image", ""))
+        rule = mapping.get(repo) or {}
+        if rule.get("ignorieren"):
+            continue
+        version = str(e.get("version") or tag or "")
+        products = tuple(sorted((rule.get("produkte") or []) + (rule.get("sammel") or [])))
+        ident = (products or repo, V.parse(version, lenient=True) or version, bool(e.get("veraltet")))
+        server, notes = e.get("server", "-"), row_notes(e)
+        g = groups.get(ident)
+        if g is None:
+            groups[ident] = dict(e, name=rule.get("name") or e.get("name") or repo, repo=repo, rule=rule,
+                                 version=version, servers=[server], notes=notes)
+            continue
+        if server not in g["servers"]:
+            g["servers"].append(server)
+        g["notes"] += [n for n in notes if n not in g["notes"]]
+        if e.get("neueste") and not g.get("neueste"):
+            g["neueste"] = e["neueste"]
     return list(groups.values())
+
+
+def hidden(inventory, mapping):
+    """Ausgeblendete Images nach Grund, damit nichts still verschwindet."""
+    reasons = {}
+    for e in inventory:
+        repo = split_image(e.get("image", ""))[0]
+        rule = mapping.get(repo) or {}
+        if rule.get("ignorieren"):
+            reasons.setdefault(rule.get("grund") or "ohne Angabe", set()).add(repo)
+    return ["Ausgeblendet (%s): %s" % (r, ", ".join(sorted(v))) for r, v in sorted(reasons.items())]
 
 
 def row_notes(entry):
@@ -56,6 +77,8 @@ def row_notes(entry):
     status = arc.get("status")
     if status == "update" and not entry.get("neueste"):
         out.append("Arcane meldet ein neueres Image, dessen Version unbekannt ist")
+    elif status == "update" and V.parse(entry["neueste"], True) == V.parse(entry.get("version"), True):
+        out.append("Arcane meldet ein neu gebautes Image mit gleicher Version")
     elif status == "aktuell":
         out.append("laut Arcane kein neueres Image mit der eingestellten Update-Regel")
     elif status == "fehler":
@@ -69,19 +92,18 @@ def row_notes(entry):
 
 def evaluate(store, inventory, mapping, offline=False, log=print):
     rows, cache = [], {}
-    for entry in grouped(inventory):
-        repo, tag = split_image(entry.get("image", ""))
-        version = str(entry.get("version") or tag or "")
+    for entry in grouped(inventory, mapping):
+        repo, rule, version = entry["repo"], entry["rule"], entry["version"]
         k = V.parse(version, lenient=True)
-        row = {"name": entry.get("name") or repo, "server": entry.get("server", "-"), "version": version,
-               "key": k, "notes": row_notes(entry),
+        row = {"name": entry["name"], "server": ", ".join(entry["servers"]), "version": version,
+               "key": k, "notes": entry["notes"],
                # vom Image selbst genannte Versionen sind vollstaendig, auch zweistellige wie 16.4
                "exact": V.precision(version) >= 3 or entry.get("versionsquelle") in ("Image-Variable", "Image-Label"), "hit": [], "unclear": [], "targets": {}, "total": 0}
-        rule = mapping.get(repo)
-        if rule and rule.get("ignorieren"):
-            continue
         rows.append(row)
-        if not rule or not (rule.get("produkte") or rule.get("sammel")):
+        if rule.get("pruefen"):
+            row["error"] = rule["pruefen"]
+            continue
+        if not (rule.get("produkte") or rule.get("sammel")):
             row["error"] = "Image '%s' ist keinem Produkt zugeordnet (Befehl: zuordnen)" % repo
             continue
         if k is None:
@@ -211,7 +233,7 @@ def main(argv=None):
                         print("  %-55s %d CVEs" % (name, n))
             return 0
         inventory, notes = load_inventory(args.inventar)
-        store.problems += notes
+        store.problems += notes + hidden(inventory, mapping)
         rows = evaluate(store, inventory, mapping, args.offline, log)
         stand = store.meta("stand")
         print(report.as_text(rows, store.problems, stand))

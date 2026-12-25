@@ -175,6 +175,8 @@ class Rules(unittest.TestCase):
     def test_inherited_or_contradicting_labels(self):
         self.assertIsNone(self.find("x/app:latest", version="24.04", ref_name="ubuntu"))
         self.assertIsNone(self.find("mongo:latest", version="22.04"))
+        self.assertEqual(self.find("x/cal:2024.07.11", version="v4.2.5"), "v4.2.5")  # Tag ist nur ein Datum
+        self.assertEqual(self.find("x/cal:2024.07.11"), "2024.07.11")
         self.assertEqual(self.find("x/app:7.2", version="8.0.1"), "7.2")
         self.assertIsNone(self.find("x/app:latest", version="main"))
 
@@ -215,9 +217,17 @@ class Rules(unittest.TestCase):
             self.assertEqual((os.environ["X_URL"], os.environ["X_KEY"]), ("gesetzt", "a=b"))
             self.assertNotIn("X_LEER", os.environ)
 
+    def test_hidden_images_are_listed(self):
+        got = cli.hidden([{"image": "eigen/x:1"}, {"image": "a:1"}], {"eigen/x": {"ignorieren": True, "grund": "eigene"}})
+        self.assertEqual(got, ["Ausgeblendet (eigene): eigen/x"])
+
     def test_grouping(self):
         inv = [{"image": "a:1.0.0", "server": s, "version": "1.0.0"} for s in ("x", "y", "x")]
-        self.assertEqual([g["server"] for g in cli.grouped(inv)], ["x, y"])
+        inv += [{"image": "b:v1.0.0", "server": "z"}, {"image": "eigen:1", "server": "z"}, {"image": "a:1.1", "server": "z"}]
+        same = {"produkte": ["v/p"], "name": "P"}
+        got = cli.grouped(inv, {"a": same, "b": same, "eigen": {"ignorieren": True}})
+        self.assertEqual([(g["name"], g["version"], g["servers"]) for g in got],
+                         [("P", "1.0.0", ["x", "y", "z"]), ("P", "1.1", ["z"])])
 
 
 if __name__ == "__main__":

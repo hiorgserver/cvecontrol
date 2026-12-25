@@ -81,7 +81,9 @@ vor dem Befehl. Felder:
 `produkte.json`: Zuordnung von Image zu OpenCVE-Produkten.
 
 - `produkte`: eindeutige Produktnamen im Format `hersteller/produkt`
-- `ignorieren`: `true` blendet ein Image aus, z. B. eigene Images
+- `name`: Anzeigename; Images mit denselben Produkten und derselben Version stehen in einer Zeile
+- `ignorieren`: `true` blendet ein Image aus, z. B. eigene Images; `grund` erscheint am Ende des Berichts
+- `pruefen`: Text, der statt eines Abgleichs unter „Prüfen“ erscheint, z. B. wenn ein Image anders zählt als das Produkt
 - `sammel`: Sammelnamen eines Herstellers für mehrere Komponenten; Treffer gelten als „unklar“
 
 ## So wird entschieden
