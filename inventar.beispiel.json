@@ -1,0 +1,10 @@
+[
+  {"server": "beispiel-1", "name": "n8n", "image": "docker.n8n.io/n8nio/n8n:2.35.1"},
+  {"server": "beispiel-1", "name": "Gitea", "image": "gitea/gitea:1.26.2"},
+  {"server": "beispiel-1", "name": "Vaultwarden", "image": "vaultwarden/server:1.36.0"},
+  {"server": "beispiel-2", "name": "Nextcloud", "image": "nextcloud:31.0.5-apache"},
+  {"server": "beispiel-2", "name": "Redis", "image": "redis:7.2-alpine"},
+  {"server": "beispiel-2", "name": "Redis", "image": "redis:8.2.1"},
+  {"server": "beispiel-2", "name": "PostgreSQL", "image": "postgres:16.4"},
+  {"server": "beispiel-2", "name": "Arcane", "image": "ghcr.io/getarcaneapp/manager:latest"}
+]

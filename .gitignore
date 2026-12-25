@@ -1,0 +1,28 @@
+# Geheimnisse
+.env
+.env.*
+!.env.example
+*.key
+
+# Eigene Daten: zeigen, welche Versionen auf welchen Servern laufen
+/inventar*.json
+!/inventar.beispiel.json
+/produkte.json
+/bericht*
+*.neu
+
+# Heruntergeladene CVE-Daten, falls hier abgelegt
+/daten/
+*.sqlite
+*.sqlite-journal
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editor und System
+.DS_Store
+.idea/
+.vscode/

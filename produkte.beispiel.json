@@ -1,0 +1,8 @@
+{
+  "n8nio/n8n": {"produkte": ["n8n/n8n"]},
+  "gitea/gitea": {"produkte": ["gitea/gitea", "gitea/gitea_open_source_git_server"]},
+  "vaultwarden/server": {"produkte": ["dani-garcia/vaultwarden"]},
+  "nextcloud": {"produkte": ["nextcloud/nextcloud_server", "nextcloud/server", "nextcloud/nextcloud"]},
+  "redis": {"produkte": ["redis/redis", "redislabs/redis"]},
+  "postgres": {"produkte": ["postgresql/postgresql"]}
+}
