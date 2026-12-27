@@ -159,7 +159,7 @@ def within(tag, target):
 
 def effect(row, tag):
     """Welche Treffer der ausgelieferte Tag behebt: (behobene CVEs, Beschreibung)."""
-    now = row["key"]
+    now = row.get("own") or row["key"]
     if tag is None:
         return set(), "kommt in der Vorlage nicht vor"
     if moving(tag, row["version"]):
@@ -167,9 +167,11 @@ def effect(row, tag):
     k = V.parse(tag, True)
     if k < now:
         return set(), "%s, älter als eure" % tag
-    fixed = {c.id for c in row["hit"] if c.status(k) == match.NO}
     if k == now:
-        return fixed, "unverändert %s" % tag
+        return set() if row.get("umgerechnet") else {c.id for c in row["hit"] if c.status(k) == match.NO}, "unverändert %s" % tag
+    if row.get("umgerechnet"):
+        return set(), "%s, Wirkung nicht berechnet (andere Versionszählung)" % tag
+    fixed = {c.id for c in row["hit"] if c.status(k) == match.NO}
     return fixed, "%s, behebt %d von %d" % (tag, len(fixed), len(row["hit"]))
 
 
@@ -183,7 +185,9 @@ def advice(row, rule, state, app, mapping):
         target = goal["version"]
         vague = V.show(target).startswith("nach ")
         show = lambda k: ("eine Version " if V.show(k).startswith("nach ") else "") + V.show(k)
-        if row.get("tag_unbekannt"):
+        if row.get("umgerechnet"):
+            out.append("Image auf einen Stand bringen, der %s des Produkts enthält" % show(target))
+        elif row.get("tag_unbekannt"):
             out.append("Container neu erstellen und Version prüfen: Er läuft mit einem Image ohne Tag, "
                        "meist wurde unter dem Tag im Compose schon ein neueres gezogen. Ziel: %s" % show(target))
         elif moving(tag, row["version"]) and within(tag, target):
@@ -232,7 +236,7 @@ def bundle(rule, state, rows, mapping):
             continue
         tag = shipped(rule, state["dienste"], r, mapping, state["version"])
         fixed, r["ships"] = effect(r, tag)
-        target = (r["targets"].get("zweig") or {}).get("version")
+        target = None if r.get("umgerechnet") else (r["targets"].get("zweig") or {}).get("version")
         if (tag is not None and target and not V.show(target).startswith("nach ") and moving(tag, r["version"])
                 and within(tag, target) and arc_status(r) == "update"):
             fixed = set(r["targets"]["zweig"]["fixed"])

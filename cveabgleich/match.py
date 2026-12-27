@@ -180,8 +180,9 @@ def _nvd_range(m, p):
 class Candidate:
     """Eine CVE mit den Aussagen aller Quellen."""
 
-    def __init__(self, cve, kb, mitre, nvd, products, vague=()):
+    def __init__(self, cve, kb, mitre, nvd, products, vague=(), caveat=None):
         self.id, self.kb = cve, kb
+        self.caveat = caveat  # Grund, warum ein Treffer beim Image nicht sicher zutrifft
         opencve, aliases = from_opencve(kb, products)
         self.statements = {"MITRE": from_mitre(mitre, products, aliases),
                            "NVD": from_nvd(nvd, products),
@@ -213,7 +214,7 @@ class Candidate:
     def _at(self, k):
         known = {v for v in self.verdicts(k).values() if v != UNKNOWN}
         if known == {YES}:
-            return UNKNOWN if self.vague else YES
+            return UNKNOWN if self.vague or self.caveat else YES
         return NO if known == {NO} else UNKNOWN
 
     def status(self, k, exact=True):
@@ -230,6 +231,8 @@ class Candidate:
         yes, no = [n for n in v if v[n] == YES], [n for n in v if v[n] == NO]
         if yes and no:
             return "%s: betroffen, %s: nicht betroffen" % ("/".join(yes), "/".join(no))
+        if yes and self.caveat:
+            return self.caveat
         if yes and self.vague:
             return "Sammelmeldung des Herstellers, Komponente im Text pruefen"
         return "keine auswertbare Versionsangabe"

@@ -3,6 +3,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from cveabgleich import cli, match, report, versions as V
 from cveabgleich.sources import Store
@@ -50,6 +51,12 @@ class Versions(unittest.TestCase):
         self.assertEqual(P("16.4-alpine3.20", True), P("16.4"))
         self.assertEqual(P("8.2.1-apache", True), P("8.2.1"))
         self.assertEqual(P("1.2.0-rc1-alpine", True), P("1.2.0-rc1"))
+
+    def test_convert(self):
+        table = {"7.6": "3.6", "7.6.1": "3.6.2"}
+        self.assertEqual([V.convert(v, table) for v in ("7.6", "7.6.20", "7.6.1-1", "7.60.0", "8.0.0")],
+                         ["3.6", "3.6", "3.6.2", None, None])
+        self.assertEqual(V.convert("8.0.0", {"7.6": "3.6", "*": "1.0"}), "1.0")
 
     def test_expressions(self):
         inside = lambda t, v: any(V.contains(r, P(v)) for r in V.parse_expr(t)[0])
@@ -198,6 +205,30 @@ class EndToEnd(unittest.TestCase):
             store.update_kb(quiet, "file://" + self.src)
             self.assertEqual(store.cves_for(["acme/app"]), {"CVE-2026-3"})
             store.db.close()
+
+    def test_image_counts_differently(self):
+        cves = [cand(kb("CVE-2026-1"), cna(aff("3.0", lessThan="3.8"))), cand(kb("CVE-2026-2"), cna(aff("3.0", lessThan="3.6.9"))),
+                cand(kb("CVE-2026-3"), cna(aff("0", lessThan="3.0"))), cand(kb("CVE-2026-4"), cna(aff("3.0", lessThan="9")))]
+        rule = {"name": "App", "produkte": ["acme/app"], "zaehlt_als": {"7.6": "3.6.5"},
+                "behoben": {"CVE-2026-1": "7.6.2", "CVE-2026-2": "7.6.9", "CVE-2026-4": "unlesbar"}}
+
+        def run(version, **extra):
+            inv = [{"image": "x/app:" + version, "server": "a"}]
+            store = mock.Mock(problems=[])
+            with mock.patch.object(cli, "candidates", return_value=cves), mock.patch.object(cli.tags, "advise"):
+                return cli.evaluate(store, inv, {"x/app": dict(rule, **extra)}, offline=True, log=lambda *_: None)[0]
+        row = run("7.6.4")
+        self.assertEqual(([c.id for c in row["hit"]], row["total"]), (["CVE-2026-2", "CVE-2026-4"], 4))
+        self.assertIn("des Produkts enthält", row["ways"][0])
+        self.assertIn("Abgeglichen als Version 3.6.5", " ".join(row["notes"]))
+        self.assertEqual(len(run("7.6.1")["hit"]), 3)
+        self.assertIn("zaehlt_als", run("8.0.0")["error"])
+        self.assertEqual(run("7.6.4", zaehlt_als={"7.6": "3.6"})["exact"], False)
+
+    def test_caveat_makes_hits_unclear(self):
+        c = match.Candidate("CVE-2026-1", kb(), cna(aff("< 2.0")), None, {"acme/app"}, (), "Abspaltung")
+        self.assertEqual([c.status(P(v)) for v in ("1.0.0", "2.0.0")], [match.UNKNOWN, match.NO])
+        self.assertEqual(c.reason(P("1.0.0")), "Abspaltung")
 
     def test_html_is_escaped(self):
         rec = kb(ranges=["[0,2)"])

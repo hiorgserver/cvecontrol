@@ -116,6 +116,11 @@ vor dem Befehl. Felder:
 - `ignorieren`: `true` blendet ein Image aus, z. B. eigene Images; `grund` erscheint am Ende des Berichts
 - `pruefen`: Text, der statt eines Abgleichs unter „Prüfen“ erscheint, z. B. wenn ein Image anders zählt als das Produkt
 - `sammel`: Sammelnamen eines Herstellers für mehrere Komponenten; Treffer gelten als „unklar“
+- `zaehlt_als`: rechnet die Image-Version in die Zählung des Produkts um, z. B. `{"7.6": "3.6"}` für Confluent Kafka.
+  Es gilt der längste passende Anfang, `"*"` für alle übrigen. Fehlt die Umrechnung, erscheint das Image unter „Prüfen“.
+- `vorbehalt`: Begründung, warum ein Treffer beim Image nicht sicher zutrifft, z. B. bei Abspaltungen; Treffer gelten als „unklar“
+- `behoben`: CVEs, die das Image selbst behebt, mit der ersten reparierten Image-Version: `{"CVE-2026-1": "7.6.2"}`.
+  Nur mit Beleg eintragen, etwa aus den Release Notes: Diese CVEs erscheinen danach nicht mehr.
 
 ## Stacks
 
@@ -199,7 +204,11 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 - Lokale Abweichungen vom Compose des Herstellers (Override-Dateien) werden nicht berücksichtigt.
 - Übertragen werden nur Produktnamen (an NVD) und CVE-Nummern (an MITRE), von GitHub werden die Compose-Dateien
   der erkannten Stacks geladen, bei öffentlichen Registries die Tags der genutzten Images abgefragt; keine Servernamen.
-- Nicht abgleichbar sind bisher Discourse, der OpenCVE-Webserver, Kafka von Confluent, Redis Stack und Silo.
+- Discourse und der OpenCVE-Webserver nennen ihre Version nicht im Image, sie muss von Hand ins Inventar. Nach jedem Neubau
+  des Images neu eintragen. Bei Discourse steht sie im Container in `/var/www/discourse/lib/version.rb`; `-latest` ist ein
+  Entwicklungsstand vor dem Release, der genaue Commit wird nicht berücksichtigt.
+- Kafka von Confluent wird nur ohne Patch-Version abgeglichen, Silo mit dem letzten MinIO-Release vor der
+  Abspaltung. Treffer sind dort immer „unklar“. Bei Redis Stack fehlen die Lücken der mitgelieferten Module.
 - Mit Vorsicht zu lesen: Redis 7.4 (vermutlich zu viele Treffer) und Hermes Agent (Hersteller mischt zwei Versionszählungen).
 - ClickHouse 26.8.36.3 wird für CVE-2026-111497 als betroffen gemeldet, ist aber vermutlich repariert: ClickHouse nennt die
   Version als Fix für CVE-2026-116366, laut Wiz derselbe Brotli-Decoder. Vom Hersteller nicht bestätigt.

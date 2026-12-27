@@ -62,6 +62,12 @@ def precision(text):
     return len(m.group(1).split(".")) if m else 0
 
 
+def convert(version, table):
+    """Image-Version in die Zaehlung des Produkts umrechnen; der laengste passende Anfang gilt, '*' fuer alle uebrigen."""
+    fits = [p for p in table if version == p or (version.startswith(p) and version[len(p)] in ".-+_")]
+    return table[max(fits, key=len)] if fits else table.get("*")
+
+
 def top_of(k):
     """Obergrenze einer unvollstaendigen Version: 8.2 -> 8.2.unendlich."""
     return (k[0] + (INF,), 0, 0)

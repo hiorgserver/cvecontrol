@@ -104,6 +104,14 @@ class Advice(unittest.TestCase):
         self.assertIn("Vorlage von Suite v3: 1.6.47-alpine, behebt 1 von 1", self.ways(r, rule=rule, state=state))
 
 
+    def test_other_numbering(self):
+        r = row("x/app", "7.6.4", None, [FakeCve("A", "3.8")], {"zweig": goal("3.8")}, key=V.parse("3.6.5"),
+                own=V.parse("7.6.4"), umgerechnet=True)
+        self.assertEqual(stacks.effect(r, "7.6.4"), (set(), "unverändert 7.6.4"))
+        self.assertEqual(stacks.effect(r, "7.6.3")[1], "7.6.3, älter als eure")
+        self.assertIn("nicht berechnet", stacks.effect(r, "7.7.0")[1])
+
+
 class Bundle(unittest.TestCase):
     def rows(self):
         return [row("acme/suite", "1.0.0"),

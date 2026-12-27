@@ -107,9 +107,13 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None):
     together = {k for k, rule in kinds.items() if rule and rule["art"] == "komplett"}
     for entry in grouped(inventory, mapping, together):
         repo, rule, version = entry["repo"], entry["rule"], entry["version"]
-        k = V.parse(version, lenient=True)
+        own = k = V.parse(version, lenient=True)
+        table, counted = rule.get("zaehlt_als"), version
+        if table:
+            counted = V.convert(version, table)
+            k = V.parse(counted, lenient=True)
         row = {"name": entry["name"], "server": ", ".join(entry["servers"]), "version": version,
-               "key": k, "notes": entry["notes"], "stack": entry.get("stack"), "place": (entry["servers"][0], entry.get("stack")),
+               "key": k, "own": own, "umgerechnet": bool(table), "notes": entry["notes"], "stack": entry.get("stack"), "place": (entry["servers"][0], entry.get("stack")),
                "repo": repo, "tag": entry["tag"], "dienste": entry["dienste"], "arcane": entry.get("arcane"),
                "image": entry.get("image", ""), "rule": rule, "cands": (),
                "tag_unbekannt": entry.get("tag_unbekannt"), "ways": [],
@@ -122,28 +126,47 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None):
         if not (rule.get("produkte") or rule.get("sammel")):
             row["error"] = "Image '%s' ist keinem Produkt zugeordnet (Befehl: zuordnen)" % repo
             continue
-        if k is None:
+        if own is None:
             row["error"] = "Version '%s' ist nicht auswertbar, bitte 'version' im Inventar eintragen" % version
             continue
+        if k is None:
+            row["error"] = "Für Version '%s' fehlt die Umrechnung, bitte 'zaehlt_als' in produkte.json ergänzen" % version
+            continue
+        if table:
+            row["exact"] = V.precision(counted) >= 3
+            row["notes"] = row["notes"] + ["Abgeglichen als Version %s des Produkts" % counted]
         if repo not in cache:
             log("Prüfe %s ..." % repo)
             cache[repo] = candidates(store, rule, offline)
             if not cache[repo]:
                 store.problems.append("%s: keine einzige CVE gefunden, Zuordnung prüfen" % repo)
         cands = row["cands"] = cache[repo]
-        latest = V.parse(entry.get("neueste"), lenient=True) if entry.get("neueste") else None
+        done = {c for c, since in (rule.get("behoben") or {}).items() if V.parse(since) and own >= V.parse(since)}
+        done &= {c.id for c in cands}
+        if done:
+            cands = [c for c in cands if c.id not in done]
+            row["notes"] = row["notes"] + ["%d CVEs laut produkte.json in diesem Image behoben" % len(done)]
+        newest = entry.get("neueste")
+        if newest and table:
+            newest = V.convert(newest, table)
+        latest = V.parse(newest, lenient=True) if newest else None
         hit, row["targets"] = match.recommend(cands, k, row["exact"], latest)
         order = lambda c: (-c.points_score, c.id)
         row["hit"] = sorted(hit, key=order)
         row["unclear"] = sorted((c for c in cands if c.status(k, row["exact"]) == match.UNKNOWN), key=order)
-        row["total"] = len(cands)
+        row["total"] = len(cands) + len(done)
     states, out = {}, []
     for place, rule in kinds.items():
         if rule and rule["name"] not in states:
             log("Prüfe Stack %s ..." % rule["name"])
             states[rule["name"]] = stacks.upstream(store, rule, offline)
     alone = [r for r in rows if r["place"] not in together]
-    tags.advise(store, alone, log, offline)
+    # Tags zaehlen wie das Image, Treffer wie das Produkt: bei Umrechnung nicht miteinander vergleichen
+    plain = [dict(r, hit=[], cands=()) if r["umgerechnet"] else r for r in alone]
+    tags.advise(store, plain, log, offline)
+    for row, source in zip(alone, plain):
+        if row["umgerechnet"] and "tagrat" in source:
+            row["tagrat"] = source["tagrat"]
     for row in alone:
         rule = kinds.get(row["place"])
         if row.get("error"):
@@ -152,7 +175,7 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None):
         app = rule["name"] if rule else row["stack"] if apps else None
         row["ways"] = stacks.advice(row, rule, rule and states[rule["name"]], app, mapping)
         advice = tags.sentence(row)
-        if advice and row["hit"]:
+        if advice and row["hit"] and not row["umgerechnet"]:
             # der Registry-Stand ist genauer als der allgemeine Rat aus den CVE-Daten
             row["ways"] = [advice] + [w for w in row["ways"] if not w.startswith(("Tag im Compose", "Abwarten oder"))]
     for place in together:
@@ -179,6 +202,8 @@ def tag_rows(store, inventory, mapping, offline, log, catalog):
         base = by.get((repo, tag, version)) or {"hit": [], "tagrat": None}
         row = dict(base, server=e.get("server", "-"), stack=e.get("stack"), image=e["image"], version=e.get("version") or "",
                    repo=repo, tag=tag, rule=mapping.get(repo), tag_unbekannt=e.get("tag_unbekannt"))
+        if base.get("umgerechnet"):
+            row["hit"] = []  # zaehlt anders als die Tags
         if row["rule"] and row["rule"].get("grund") == "eigene Images":
             continue
         done.append(row)
@@ -206,7 +231,7 @@ def candidates(store, rule, offline):
         missing = len(stamps) - len(mitre)
         if missing:
             store.problems.append("Offline: %d MITRE-Einträge fehlen" % missing)
-    cands = [match.Candidate(c, r, mitre.get(c), nvd.get(c), products, vague) for c, r in kb.items()]
+    cands = [match.Candidate(c, r, mitre.get(c), nvd.get(c), products, vague, rule.get("vorbehalt")) for c, r in kb.items()]
     return [c for c in cands if not c.rejected]
 
 
