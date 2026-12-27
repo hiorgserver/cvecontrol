@@ -19,6 +19,8 @@ OCI = "org.opencontainers.image."
 PAGE = 100
 # Diese Grundimages vererben ihr Versions-Label an darauf gebaute Images.
 _BASES = {"ubuntu", "debian", "alpine", "fedora", "ubi", "ubi8", "ubi9", "rockylinux", "almalinux"}
+# Laufzeiten, auf denen Anwendungen aufbauen; deren Version ist nur beim gleichnamigen Image die gesuchte.
+_RUNTIMES = {"nginx", "httpd", "caddy", "node", "python", "php", "ruby", "golang", "tomcat", "openjdk", "temurin"}
 _ENV_NAMES = {"postgres": "PG_VERSION"}
 
 
@@ -106,11 +108,18 @@ def _fits(tag, version):
     return pad(t) == pad(v)
 
 
-def _own_label(labels):
+def _own_label(repo, labels, env=()):
     """Versions-Label des Images, sofern es nicht vom Grundimage geerbt ist."""
     names = {str(labels.get(OCI + n) or "").lower().split(":")[0] for n in ("ref.name", "title")}
     version = str(labels.get("com.clickhouse.build.version") or labels.get(OCI + "version")
                   or labels.get("org.label-schema.version") or "")
+    foreign = {r for r in _RUNTIMES if r not in repo.lower()}
+    if foreign & set(re.split(r"[^a-z0-9]+", str(labels.get(OCI + "title") or "").lower())):
+        return None
+    for item in env or ():
+        key, _, value = item.partition("=")
+        if key.lower() in {r + "_version" for r in foreign} and value and V.parse(value, True) == V.parse(version, True):
+            return None
     # 22.04 und 24.04 stammen fast immer von Ubuntu, auch wenn der Name ueberschrieben wurde
     return None if names & _BASES or re.match(r"^\d\d\.(04|10)$", version) else version or None
 
@@ -133,13 +142,13 @@ def find_version(repo, tag, labels, detail):
         return tag, "Tag"
     config = (detail() or {}).get("config") or {}
     for value, source in ((_env_version(repo, config.get("env")), "Image-Variable"),
-                          (_own_label({**labels, **(config.get("labels") or {})}), "Image-Label")):
+                          (_own_label(repo, {**labels, **(config.get("labels") or {})}, config.get("env")), "Image-Label")):
         if value and (dated or _fits(tag, value)) and V.parse(value, True) and V.precision(value) >= max(2, V.precision(tag)):
             return value, source
     return (tag, "Tag") if V.parse(tag, True) else (None, None)
 
 
-def update_state(info, version, labels):
+def update_state(info, version, labels, repo=""):
     """Aussage von Arcane zu Updates: Status und, falls bekannt, die neue Version."""
     if not info or str(info.get("checkTime") or "").startswith("0001"):
         return {"status": "ungeprüft"}
@@ -150,7 +159,7 @@ def update_state(info, version, labels):
     out = {"status": "update"}
     latest = info.get("latestVersion")
     now, new = V.parse(version, True), V.parse(latest, True)
-    trusted = info.get("updateType") == "tag" or _own_label(labels)
+    trusted = info.get("updateType") == "tag" or _own_label(repo, labels)
     if trusted and new and (now is None or new >= now) and V.precision(latest) >= 2:
         out["neueste"] = latest
     if info.get("blocked"):
@@ -207,7 +216,7 @@ def collect(client, log=print, stopped=False):
                 continue
             repo, tag = split_image(image)
             version, source = find_version(repo, tag, labels, lambda i=image_id: detail(i))
-            state = update_state(c.get("updateInfo"), version, labels)
+            state = update_state(c.get("updateInfo"), version, labels, repo)
             entry = {"server": server, "name": repo.rsplit("/", 1)[-1], "stack": stack,
                      "dienste": [service] if service else [], "container": [name], "image": image,
                      "imageId": image_id, "version": version, "versionsquelle": source, "arcane": state}

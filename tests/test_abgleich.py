@@ -52,6 +52,15 @@ class Versions(unittest.TestCase):
         self.assertEqual(P("8.2.1-apache", True), P("8.2.1"))
         self.assertEqual(P("1.2.0-rc1-alpine", True), P("1.2.0-rc1"))
 
+    def test_latest_is_before_release(self):
+        names = ["2029.12.0", "2030.1.0-latest", "2030.1.0-latest.1", "2030.1.0", "2030.1.1"]
+        self.assertEqual(sorted(names, key=P), names)
+        self.assertEqual(V.show(P("2030.1.0-latest.1")), "2030.1-latest.1")
+        self.assertIsNone(P("8.2-latest"))
+        c = cand(mitre=cna(aff(">= 2030.1.0-latest, < 2030.1.0-latest.1"), aff("< 2029.8.0")))
+        self.assertEqual([c.status(P(v)) for v in ("2030.1.0-latest", "2030.1.0-latest.1", "2029.12.0")],
+                         [match.YES, match.NO, match.NO])
+
     def test_convert(self):
         table = {"7.6": "3.6", "7.6.1": "3.6.2"}
         self.assertEqual([V.convert(v, table) for v in ("7.6", "7.6.20", "7.6.1-1", "7.60.0", "8.0.0")],

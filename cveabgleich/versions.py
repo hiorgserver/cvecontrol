@@ -12,6 +12,8 @@ _PRE = {"dev": -5, "nightly": -5, "canary": -5, "next": -5, "pre": -4, "preview"
 _VERSION = re.compile(r"^(?:version\s*|release[-/]|v\.?\s*)?(\d+(?:\.\d+)*)(.*)$", re.I)
 _PRE_RE = re.compile(r"^[-_.]?(nightly|canary|next|preview|alpha|beta|milestone|dev|pre|rc|cr|a|b|m)"
                      r"[-_.]?(\d*)(?![a-z])", re.I)
+# Discourse: 2030.1.0-latest(.N) ist der Entwicklungsstand vor 2030.1.0. Nur dreistellig, 8.2-latest ist ein Image-Tag.
+_LATEST_RE = re.compile(r"^-latest(?:\.(\d+))?$", re.I)
 _POST_RE = re.compile(r"^[-_.]?(?:p|pl|patch|sp)(\d+)(?![a-z])", re.I)
 _NEUTRAL = re.compile(r"^(?:[-_.]?(?:final|release|stable|ga|lts|ce|ee))?(?:\+.*)?$", re.I)
 
@@ -41,6 +43,9 @@ def parse(text, lenient=False):
         return None  # Build-Nummer oder Hash, keine Version
     nums = [int(x) for x in m.group(1).split(".")]
     rest = m.group(2).strip()
+    latest = _LATEST_RE.match(rest)
+    if latest and len(nums) >= 3:
+        return key(nums, -6, int(latest.group(1) or 0))
     pre = _PRE_RE.match(rest)
     if pre:
         tail = rest[pre.end():]
@@ -206,7 +211,7 @@ def parse_interval(text):
 def show(k):
     if k is None:
         return "?"
-    names = {-5: "dev", -4: "alpha", -3: "beta", -2: "rc"}
+    names = {-6: "latest", -5: "dev", -4: "alpha", -3: "beta", -2: "rc"}
     nums, stage, n = k
     if INF in nums:
         return ".".join(str(x) for x in nums[:-1]) + ".*"
@@ -215,7 +220,7 @@ def show(k):
     s = ".".join(str(x) for x in (nums if len(nums) > 1 else nums + (0,)))
     whole = int(n)
     if stage < 0:
-        s += "-%s%s" % (names[stage], whole or "")
+        s += "-%s%s%s" % (names[stage], "." if stage == -6 and whole else "", whole or "")
     elif stage > 0:
         s += "p%d" % whole
     return ("nach " + s) if n != whole else s

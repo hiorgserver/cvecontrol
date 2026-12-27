@@ -194,6 +194,15 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.find("x/app:7.2", version="8.0.1"), "7.2")
         self.assertIsNone(self.find("x/app:latest", version="main"))
 
+    def test_label_of_runtime_image(self):
+        self.assertIsNone(self.find("x/app:latest", version="1.20.1-alpine-slim", title="docker-nginx-unprivileged"))
+        self.assertIsNone(self.find("x/app:latest", ["NGINX_VERSION=1.20.1"], version="1.20.1-alpine-slim"))
+        self.assertEqual(self.find("x/app:latest", ["NGINX_VERSION=1.20.1"], version="4.5.6"), "4.5.6")
+        self.assertEqual(self.find("x/nginx-tool:latest", version="1.20.1", title="nginx-tool"), "1.20.1")
+        state = arcane.update_state(info(hasUpdate=True, latestVersion="9.9.9"), "2.0.0", {OCI + "title": "docker-nginx",
+                                    OCI + "version": "9.9.9"}, "x/app")
+        self.assertNotIn("neueste", state)
+
     def test_update_state(self):
         up = lambda **kw: arcane.update_state(info(hasUpdate=True, **kw), "2.0.0", {})
         self.assertEqual(up(updateType="tag", latestVersion="2.1.0")["neueste"], "2.1.0")
