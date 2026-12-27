@@ -5,6 +5,9 @@ sortiert nach Dringlichkeit. Paket-CVEs innerhalb der Images sind nicht enthalte
 
 Benötigt nur Python ab 3.9 und Git, keine weiteren Pakete.
 
+Läuft unter Linux, macOS und Windows. Unter Windows heißt der Befehl `python` statt `python3`, und `chmod` entfällt
+(siehe [Windows](#windows)).
+
 Lege zuerst deine eigene Produktzuordnung an. Sie bleibt lokal, ebenso Inventar und Berichte:
 
 ```bash
@@ -68,7 +71,7 @@ Gebaut nach dem Quellcode von Arcane 3.5 und mit einer echten Installation im Ei
 (umask 077; cp .env.example .env)
 ```
 
-`.env` ist von Git ausgeschlossen und muss nur für dich lesbar sein, sonst bricht das Programm ab.
+`.env` ist von Git ausgeschlossen und darf nur für dich lesbar sein, sonst bricht das Programm ab (unter Windows ungeprüft).
 Bereits gesetzte Umgebungsvariablen haben Vorrang.
 
 Das Programm stellt nur GET-Anfragen, folgt keinen Weiterleitungen und verlangt außerhalb privater IP-Adressen https.
@@ -79,6 +82,20 @@ Die Version wird in dieser Reihenfolge bestimmt: genauer Tag, Versionsvariable d
 Die Angabe gilt, bis sich das Image ändert.
 
 Ist ein Agent nicht erreichbar, bleibt sein letzter Stand erhalten und wird im Bericht gekennzeichnet.
+
+## Windows
+
+Die Beispiele mit `cp` funktionieren auch in PowerShell. Statt `(umask 077; cp .env.example .env)` genügt
+`cp .env.example .env`.
+
+Das Programm prüft und setzt unter Windows keine Dateirechte. Außerhalb des Benutzerprofils sind neue Dateien oft für alle
+Konten des Rechners lesbar. So beschränkst du `.env` auf dein Konto, ebenso Inventar und Berichte:
+
+```powershell
+icacls .env /inheritance:r /grant:r "${env:USERNAME}:F"
+```
+
+`arcane` und `bericht` schreiben ihre Dateien neu. Prüfe die Rechte danach mit `icacls DATEI`.
 
 ## Dateien
 
@@ -221,7 +238,7 @@ Nächste Schritte:
 
 1. Bei PostgreSQL die Debian-Basis des laufenden Containers in der Tag-Empfehlung beachten.
 2. CI-Container erkennen und mit Hinweis auslassen.
-3. Berichtsdateien gleich nur für den eigenen Benutzer lesbar schreiben, wie `arcane.write_private`.
+3. Berichtsdateien gleich nur für den eigenen Benutzer lesbar schreiben, wie `arcane.write_private`. Unter Windows wirkt das nicht.
 4. Bewerten, ob eine Lücke im Einsatz relevant ist: von außen erreichbar, betroffene Funktion genutzt?
 5. Compose-Vorschläge je Stack ausgeben.
 

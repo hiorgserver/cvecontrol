@@ -3,7 +3,6 @@ import ipaddress
 import json
 import os
 import re
-import stat
 import time
 import urllib.error
 import urllib.parse
@@ -11,6 +10,7 @@ import urllib.request
 
 from . import match
 from . import versions as V
+from .env import others_can_read
 from .images import split_image
 from .sources import SourceError
 
@@ -36,7 +36,7 @@ def read_key():
     path = os.path.expanduser(KEY_FILE)
     if not os.path.exists(path):
         raise SourceError("Kein Arcane-Schlüssel: ARCANE_API_KEY in .env eintragen (oder in %s ablegen)" % KEY_FILE)
-    if os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+    if others_can_read(path):
         raise SourceError("%s ist für andere Benutzer zugänglich, bitte 'chmod 600' ausführen" % KEY_FILE)
     with open(path, encoding="utf-8") as f:
         key = f.read().strip()
@@ -236,7 +236,7 @@ def merge(old, entries, notes, missing):
 
 
 def write_private(path, data):
-    """Das Inventar zeigt Schwachstellen, daher nur fuer den eigenen Benutzer lesbar."""
+    """Das Inventar zeigt Schwachstellen, daher nur fuer den eigenen Benutzer lesbar (unter Windows wirkungslos)."""
     tmp = path + ".neu"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:

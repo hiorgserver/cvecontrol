@@ -151,7 +151,8 @@ class Server(unittest.TestCase):
                     return cli.main(["--inventar", path, "arcane", "--url", self.url])
 
             self.assertEqual(run(), 0)
-            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
             data = read(path)
             self.assertNotIn(KEY, json.dumps(data))
             data["eintraege"][0]["version"] = "4.5.6"
@@ -212,8 +213,9 @@ class Rules(unittest.TestCase):
             with open(tmp + "/k", "w") as f:
                 f.write(KEY + "\n")
             os.chmod(tmp + "/k", 0o644)
-            with self.assertRaisesRegex(SourceError, "chmod 600"):
-                arcane.read_key()
+            if os.name != "nt":
+                with self.assertRaisesRegex(SourceError, "chmod 600"):
+                    arcane.read_key()
             os.chmod(tmp + "/k", 0o600)
             self.assertEqual(arcane.read_key(), KEY)
 
@@ -223,8 +225,9 @@ class Rules(unittest.TestCase):
             with open(path, "w") as f:
                 f.write("# Kommentar\n\nX_URL=datei\nexport X_KEY='a=b'\nX_LEER=\n")
             os.chmod(path, 0o644)
-            with self.assertRaisesRegex(SourceError, "chmod 600"):
-                load_env(path)
+            if os.name != "nt":
+                with self.assertRaisesRegex(SourceError, "chmod 600"):
+                    load_env(path)
             os.chmod(path, 0o600)
             load_env(path)
             self.assertEqual((os.environ["X_URL"], os.environ["X_KEY"]), ("gesetzt", "a=b"))

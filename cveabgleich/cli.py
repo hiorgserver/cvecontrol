@@ -255,6 +255,9 @@ def read_arcane(args, log):
 
 
 def main(argv=None):
+    # Umgeleitet nutzt Windows teils cp1252: fremde Zeichen in CVE-Titeln sollen den Bericht nicht abbrechen
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     try:
         load_env()
     except SourceError as exc:

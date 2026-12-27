@@ -175,6 +175,10 @@ class EndToEnd(unittest.TestCase):
             self.git("add", ".")
             self.git("commit", "-qm", "1")
             store = Store(tmp + "/daten")
+            # Rest eines abgebrochenen Downloads, schreibgeschuetzt wie Git-Objekte
+            os.makedirs(store.repo + ".neu/objects")
+            open(store.repo + ".neu/objects/x", "w").close()
+            os.chmod(store.repo + ".neu/objects/x", 0o444)
             quiet = lambda *_: None
             store.update_kb(quiet, "file://" + self.src)
             self.assertEqual(store.cves_for(["acme/app"]), {"CVE-2026-1", "CVE-2026-2"})

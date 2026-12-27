@@ -3,7 +3,9 @@ import concurrent.futures
 import json
 import os
 import re
+import shutil
 import sqlite3
+import stat
 import subprocess
 import time
 import urllib.error
@@ -40,6 +42,17 @@ def fetch_json(url, headers=None, tries=3, read=json.load):
 
 def fetch_text(url):
     return fetch_json(url, read=lambda resp: resp.read().decode("utf-8"))
+
+
+def _remove_tree(path):
+    """Git legt Objekte schreibgeschuetzt an; Windows loescht sie erst, wenn der Schutz entfernt ist."""
+    if not os.path.exists(path):
+        return
+    if os.name == "nt":
+        for folder, _, files in os.walk(path):
+            for name in files:
+                os.chmod(os.path.join(folder, name), stat.S_IWRITE)
+    shutil.rmtree(path)
 
 
 def _git(repo, *args, **kw):
@@ -111,7 +124,7 @@ class Store:
         if not os.path.exists(os.path.join(self.repo, "HEAD")):
             log("Lade OpenCVE-Datenbasis zum ersten Mal, das dauert laenger ...")
             tmp = self.repo + ".neu"
-            subprocess.run(["rm", "-rf", tmp], check=True)
+            _remove_tree(tmp)
             if subprocess.run(["git", "clone", "-q", "--bare", "--depth", "1", url, tmp]).returncode:
                 raise SourceError("Download der OpenCVE-Datenbasis fehlgeschlagen")
             os.rename(tmp, self.repo)
