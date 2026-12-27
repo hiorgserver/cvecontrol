@@ -33,13 +33,21 @@ python3 -m cveabgleich zuordnen
 ```
 
 Schlägt für noch unbekannte Images passende OpenCVE-Produkte vor. Die richtigen trägst du in
-`produkte.json` ein. Oft gehören mehrere Namen zu einer Anwendung.
+`produkte.json` ein. Oft gehören mehrere Namen zu einer Anwendung, z. B. `mariadb/mariadb`, `mariadb/server` und
+`mariadb_foundation/mariadb_server`. Fehlt einer, fehlen dessen CVEs ohne Warnung.
 
 ```bash
 python3 -m cveabgleich bericht --html bericht.html
 ```
 
-Gibt die Rangliste aus. Weitere Optionen: `--json DATEI`, `--offline`.
+Gibt die Rangliste aus. Weitere Optionen: `--json DATEI`, `--offline`. Der erste Lauf dauert einige Minuten, weil NVD
+Anfragen drosselt.
+
+Der Bericht zeigt, wo eure Server angreifbar sind. Schütze die Dateien vor anderen Benutzern des Rechners:
+
+```bash
+chmod 600 bericht.*
+```
 
 ```bash
 python3 -m cveabgleich tags
@@ -49,7 +57,7 @@ Empfiehlt je Container einen Tag für das Compose, unter dem nur Fehlerkorrektur
 
 ## Arcane einrichten
 
-Gebaut nach dem Quellcode von Arcane 3.5 und getestet gegen eine nachgestellte API; Version 3 ist Voraussetzung.
+Gebaut nach dem Quellcode von Arcane 3.5 und mit einer echten Installation im Einsatz; Version 3 ist Voraussetzung.
 
 1. In Arcane **System → API Keys → Create API Key** öffnen und ein Ablaufdatum setzen.
 2. Nur diese drei Berechtigungen wählen: `environments:list`, `containers:list` und `images:read`.
@@ -123,6 +131,10 @@ Bei PostgreSQL ist die zweite Stelle die Patch-Version, daher genügt dort die H
 Abgefragt werden nur öffentliche Registries (Docker Hub, GHCR, Quay, GitLab, n8n), ohne Anmeldung. Für Images aus einem
 eigenen Proxy trägst du in `produkte.json` das Original ein: `"quelle": "docker.io/library/postgres"`.
 
+**Vorsicht bei Datenbanken:** Unter demselben Tag kann das Betriebssystem wechseln. `postgres:16` ist inzwischen Debian 13,
+ältere Container laufen auf Debian 12 (`pgdg120` in der Version). Die andere Sortierung (Collation) kann Textindizes
+beschädigen. Nutze dann `postgres:16-bookworm` oder indiziere nach dem Wechsel neu. Die Empfehlung berücksichtigt das noch nicht.
+
 In Arcane empfiehlt sich dazu der Auto-Update-Modus `include`. Dann werden nur Container aktualisiert, die dieses Label tragen:
 
 ```yaml
@@ -131,6 +143,17 @@ labels:
 ```
 
 Im Modus `exclude` (Vorgabe) aktualisiert Arcane alle Container, auch einzelne Bestandteile von Stacks wie Sentry.
+
+## Auf ein anderes Gerät umziehen
+
+Diese Dateien liegen nicht im Repo und müssen auf einem geschützten Weg mitgenommen werden:
+
+- `produkte.json` und, falls vorhanden, die eigene `stacks.json`
+- `inventar-arcane.json`: enthält von Hand eingetragene Versionen, die ein neuer Abruf sonst nicht kennt.
+  Ein von Hand gepflegtes `inventar.json` ebenso.
+- `.env`: besser auf dem neuen Gerät neu anlegen, mit eigenem Arcane-Schlüssel, danach `chmod 600 .env`
+
+Die CVE-Daten lädt `aktualisieren` neu.
 
 ## So wird entschieden
 
@@ -154,18 +177,53 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 
 - Ob eine Lücke im konkreten Einsatz ausnutzbar ist, wird noch nicht bewertet.
 - „nach 1.4“ heißt: Die Quelle nennt nur die letzte betroffene Version, nicht die behobene.
-- Zielversionen stammen aus den CVE-Daten. Ob dazu ein Image existiert, wird nicht geprüft.
+- Zielversionen stammen aus den CVE-Daten. Ob dazu ein Image existiert, prüfen nur die Tag-Empfehlungen.
   Bei Nextcloud nennen die Daten zum Beispiel auch vierstellige Versionen, die es nur in der Enterprise-Ausgabe gibt.
 - Lokale Abweichungen vom Compose des Herstellers (Override-Dateien) werden nicht berücksichtigt.
 - Übertragen werden nur Produktnamen (an NVD) und CVE-Nummern (an MITRE), von GitHub werden die Compose-Dateien
-  der erkannten Stacks geladen; keine Server- oder Versionsdaten.
+  der erkannten Stacks geladen, bei öffentlichen Registries die Tags der genutzten Images abgefragt; keine Servernamen.
+- Nicht abgleichbar sind bisher Discourse, der OpenCVE-Webserver, Kafka von Confluent, Redis Stack und Silo.
+- Mit Vorsicht zu lesen: Redis 7.4 (vermutlich zu viele Treffer) und Hermes Agent (Hersteller mischt zwei Versionszählungen).
+- ClickHouse 26.8.36.3 wird für CVE-2026-111497 als betroffen gemeldet, ist aber vermutlich repariert: ClickHouse nennt die
+  Version als Fix für CVE-2026-116366, laut Wiz derselbe Brotli-Decoder. Vom Hersteller nicht bestätigt.
+- Laufende CI-Jobs landen als Container ohne Stack im Inventar.
 - NVD drosselt Anfragen. Ein kostenloser Schlüssel in `NVD_API_KEY` beschleunigt den Lauf.
 
-## Tests
+## Entwicklung
+
+| Datei in `cveabgleich/` | Aufgabe |
+|---|---|
+| `cli.py` | Befehle; `evaluate()` führt alles zusammen |
+| `arcane.py` | Inventar aus Arcane, Versionserkennung |
+| `sources.py` | OpenCVE-Daten, MITRE, NVD, Index und Cache |
+| `versions.py` | Versionen und Bereiche lesen und vergleichen |
+| `match.py` | Urteil je CVE und Quelle, Stufe, Zielversionen |
+| `stacks.py`, `stacks.json` | Stack-Regeln, Vergleich mit dem Compose des Herstellers |
+| `tags.py` | Tag-Empfehlungen aus den Registries |
+| `report.py` | Text-, JSON- und HTML-Bericht |
+
+Grundsätze:
+
+- Nur Python-Standardbibliothek, lauffähig ab Python 3.9. Ausgaben, Doku und Kommentare auf Deutsch.
+- Was sich nicht sicher lesen lässt, gilt als „unklar“, nie still als „nicht betroffen“. Ausgelassenes erscheint als Hinweis.
+- Bei „komplett“ gepflegten Stacks wird nie das Upgrade eines einzelnen Containers empfohlen.
+- Arcane wird nur gelesen.
+- Dieses Repo ist öffentlich: keine echten Server-, Firmen- oder Registry-Namen und keine Angaben, welche Version wo läuft,
+  auch nicht in Tests und Commit-Texten.
+
+Tests (wenige Sekunden, ohne Internet):
 
 ```bash
 python3 -m unittest discover -s tests -t .
 ```
+
+Nächste Schritte:
+
+1. Bei PostgreSQL die Debian-Basis des laufenden Containers in der Tag-Empfehlung beachten.
+2. CI-Container erkennen und mit Hinweis auslassen.
+3. Berichtsdateien gleich nur für den eigenen Benutzer lesbar schreiben, wie `arcane.write_private`.
+4. Bewerten, ob eine Lücke im Einsatz relevant ist: von außen erreichbar, betroffene Funktion genutzt?
+5. Compose-Vorschläge je Stack ausgeben.
 
 ## Lizenz
 
