@@ -39,7 +39,9 @@ def _clock(stamp):
 class Job:
     """Hoechstens ein Lauf gleichzeitig."""
 
-    def __init__(self, options=(), command=None):
+    def __init__(self, options=(), command=None, skip=lambda step: None):
+        """skip(Befehl) nennt den Grund, warum ein Schritt nicht ansteht, sonst None."""
+        self.skip = skip
         self.command = command or [sys.executable, "-m", "cveabgleich", *options]
         self.lock = threading.Lock()
         self.running, self.started, self.ended, self.states, self.steps = False, None, None, [], STEPS
@@ -64,8 +66,13 @@ class Job:
         try:
             with open(LOG, "w", encoding="utf-8") as log:
                 for i, (name, args) in enumerate(self.steps):
-                    self.states[i] = "läuft"
                     log.write("== %s ==\n" % name)
+                    reason = self.skip(args[0])
+                    if reason:
+                        log.write("Übersprungen: %s\n" % reason)
+                        self.states[i] = "übersprungen"
+                        continue
+                    self.states[i] = "läuft"
                     log.flush()
                     # Nach einem Fehler geht es weiter: Ein Bericht aus teils aelteren Daten ist besser als keiner
                     self.states[i] = "fertig" if self._step(args, log) else "fehlgeschlagen"
@@ -92,6 +99,30 @@ class Job:
         if code == 0 and final:
             os.replace(REPORT + ".neu", REPORT)
         return code == 0
+
+
+def arcane_set_up():
+    """Ist nur eines von beiden gesetzt, soll der Abruf laufen und den Fehler nennen."""
+    return bool(os.environ.get("ARCANE_URL") or os.environ.get("ARCANE_API_KEY"))
+
+
+def skip_reason(files):
+    def reason(step):
+        if step == "arcane" and not arcane_set_up():
+            return "Arcane ist nicht eingerichtet, es gilt das vorhandene Inventar."
+        if step == "bericht" and not os.path.exists(files.inventar()):
+            return "Es gibt noch kein Inventar."
+    return reason
+
+
+def inventory_hint(files):
+    if os.path.exists(files.inventar()):
+        return ""
+    if arcane_set_up():
+        return "<p>Es gibt noch kein Inventar. Die Aktualisierung liest es aus Arcane.</p>"
+    return ("<p class=hot>Es gibt noch kein Inventar, und Arcane ist nicht eingerichtet.</p><p>Trage <code>ARCANE_URL</code> und "
+            "<code>ARCANE_API_KEY</code> in <code>.env</code> ein und starte den Container neu, oder lege eine von Hand gepflegte "
+            "<code>inventar.json</code> in den Datenordner (siehe README).</p>")
 
 
 def page(title, body, refresh=False):
@@ -121,7 +152,7 @@ def open_items(files):
 
 
 def status_body(job, files):
-    out = []
+    out = [inventory_hint(files)]
     if not os.path.exists(files.produkte):
         out.append("<p class=hot>Die Produktzuordnung %s fehlt. Ohne sie wird kein Image abgeglichen.</p>" % e(files.produkte))
     if job.started:
@@ -180,7 +211,8 @@ def inputs_page(job, files, saved=False):
         out.append("<div class=way>Gespeichert. Im Bericht erscheint es erst nach dem Neuberechnen, du kannst vorher weitere "
                    "Angaben machen.<form method=post action='/bericht'><button>Bericht neu berechnen</button></form></div>")
     if not every:
-        out.append("<p>Das Inventar ist noch leer. <a href='/stand'>Zuerst aktualisieren</a></p>")
+        out.append(inventory_hint(files) or "<p>Das Inventar ist leer.</p>")
+        out.append("<p><a href='/stand'>Zur Aktualisierung</a></p>")
     elif not missing and not loose:
         out.append("<p>Es fehlen keine Angaben.</p>")
     link = lambda r: "<a href='/zuordnung?image=%s'>%s</a>" % (quote(r["repo"], safe=""), e(r["repo"]))
@@ -349,7 +381,7 @@ def server(host, port, job, files):
 def serve(host, port, options, files):
     if hasattr(os, "umask"):
         os.umask(0o077)  # Bericht und Protokoll zeigen Schwachstellen
-    with server(host, port, Job(options), files) as httpd:
+    with server(host, port, Job(options, skip=skip_reason(files)), files) as httpd:
         print("Bericht unter http://%s:%d" % (host, httpd.server_port), file=sys.stderr)
         try:
             httpd.serve_forever()

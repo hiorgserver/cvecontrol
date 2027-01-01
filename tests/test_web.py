@@ -208,6 +208,25 @@ class Web(unittest.TestCase):
         rows = arcane.merge(rows, [new("a", "2")], [], [])
         self.assertEqual(rows["eintraege"][0]["zuletzt"], "2.0.0")
 
+    def test_without_arcane(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("ARCANE_URL", None)
+            os.environ["ARCANE_API_KEY"] = ""  # so kommt eine leere Angabe aus compose.yml an
+            self.job.skip = web.skip_reason(self.files)
+            self.assertIn("Arcane ist nicht eingerichtet", self.ask("GET", "/")[1])
+            self.assertIn("Arcane ist nicht eingerichtet", self.ask("GET", "/angaben")[1])
+            self.job.start()
+            self.finish()
+            self.assertEqual(self.job.states, ["übersprungen", "fertig", "übersprungen"])
+            self.assertNotIn("class=hot>fehl", self.ask("GET", "/stand")[1])
+            self.prepare()
+            self.job.start()
+            self.finish()
+            self.assertEqual(self.job.states, ["übersprungen", "fertig", "fertig"])
+            # halb eingerichtet ist ein Fehler, den der Abruf melden soll
+            os.environ["ARCANE_URL"] = "https://arcane.example.com"
+            self.assertIsNone(self.job.skip("arcane"))
+
     def test_only_known_paths(self):
         self.touch("produkte.json", "geheim")
         for path in ("/produkte.json", "/../produkte.json", "/lauf.log"):

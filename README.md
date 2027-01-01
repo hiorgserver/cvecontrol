@@ -75,16 +75,17 @@ Aktualisierung ist das Speichern gesperrt. Seltene Felder wie `zaehlt_als` oder 
 ## Zentral als Docker-Stack
 
 So liegen Zuordnung, Inventar und Bericht nur an einer Stelle. Der Webserver hat **keine eigene Anmeldung**. Die mitgelieferte
-[compose.yml](compose.yml) gibt deshalb keinen Port frei und startet nur, wenn in Traefik eine Anmelde-Middleware
-angegeben ist, z. B. die von authentik.
+[compose.yml](compose.yml) gibt deshalb keinen Port frei und setzt in Traefik eine Anmelde-Middleware davor, Vorgabe ist
+`authentik@docker`.
 
-1. Repo auf dem Server klonen und `.env` anlegen (siehe unten). Zusätzlich `CVECONTROL_HOST` und `AUTH_MIDDLEWARE` eintragen,
-   bei Bedarf `TRAEFIK_NETZ` und `TRAEFIK_ENTRYPOINT`.
-   Holt Traefik Zertifikate je Router, ergänze in `compose.yml` das Label `traefik.http.routers.cvecontrol.tls.certresolver`.
+1. `compose.yml` auf den Server legen und daneben `.env` anlegen (siehe unten). Nötig ist `CVECONTROL_HOST`, bei Bedarf
+   `AUTH_MIDDLEWARE` und `TRAEFIK_NETZ`. Einstiegspunkt und TLS legt die Compose-Datei nicht fest, es gelten die Vorgaben von
+   Traefik; sonst die Labels `entrypoints` und `tls` ergänzen.
+   Prüfe nach dem Start in einem privaten Fenster, ob die Anmeldung wirklich erscheint.
 2. Starten:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 3. Vorhandene Dateien einmalig in das Volume übernehmen:
@@ -97,6 +98,8 @@ docker compose exec -T cvecontrol sh -c 'umask 077; cat > produkte.json' < produ
 docker compose exec -T cvecontrol sh -c 'umask 077; cat > inventar-arcane.json' < inventar-arcane.json
 ```
 
+   Ohne Arcane nimmst du statt der zweiten Datei deine `inventar.json`. `ARCANE_URL` und `ARCANE_API_KEY` bleiben dann leer, und
+   die Aktualisierung überspringt den Abruf.
 4. Die Seite öffnen und **Jetzt aktualisieren** wählen. Der erste Lauf lädt die CVE-Daten (rund 850 MB).
 
 Schlägt ein Schritt fehl, läuft der Rest mit den vorhandenen Daten weiter, und die Seite weist darauf hin. Scheitert der
@@ -104,6 +107,12 @@ Bericht selbst, bleibt der bisherige stehen. Die übrigen Befehle gehen auch im 
 
 ```bash
 docker compose exec cvecontrol python -m cveabgleich --daten /daten/cve zuordnen
+```
+
+Aktualisieren auf das neueste Image:
+
+```bash
+docker compose pull && docker compose up -d
 ```
 
 Im Volume `daten` liegen auch die von Hand gepflegten Dateien `produkte.json` und `inventar-arcane.json`. Nimm es in die
@@ -295,6 +304,19 @@ Tests (wenige Sekunden, ohne Internet):
 
 ```bash
 python3 -m unittest discover -s tests -t .
+```
+
+Image bauen: Auf GitHub unter **Actions → Image bauen → Run workflow**. Der Workflow
+([image.yml](.github/workflows/image.yml)) startet nur von Hand. Er führt die Tests aus, baut das Image für `linux/amd64`, startet es zur
+Probe und legt es unter `ghcr.io` mit den Tags `latest` (nur vom Branch `main`) und `sha-…` ab. Lokal geht es so, dazu
+`CVECONTROL_IMAGE=cvecontrol` in `.env` eintragen:
+
+```bash
+docker build -t cvecontrol .
+```
+
+```bash
+sh tests/probelauf.sh cvecontrol
 ```
 
 Nächste Schritte:

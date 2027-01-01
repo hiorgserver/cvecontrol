@@ -25,6 +25,8 @@ def load_inventory(path):
     """Liste von Hand oder Datei aus Arcane; liefert (Eintraege, Hinweise)."""
     if not path:
         path = ARCANE_FILE if os.path.exists(ARCANE_FILE) else "inventar.json"
+    if not os.path.exists(path):
+        raise SourceError("%s fehlt: Inventar aus Arcane lesen (Befehl: arcane) oder nach inventar.beispiel.json anlegen" % path)
     data = load(path)
     if isinstance(data, list):
         return data, ["Inventar: %s" % path]
