@@ -63,7 +63,14 @@ python3 -m cveabgleich web
 ```
 
 Zeigt den Bericht unter `http://127.0.0.1:8080` an. Über „Aktualisieren“ laufen dort `arcane`, `aktualisieren` und `bericht`
-nacheinander.
+nacheinander. Unter „Angaben“ trägst du nach, was das Programm nicht selbst ermitteln kann:
+
+- **Versionen**, die ein Image nicht nennt. Die Angabe gilt für alle Container mit genau diesem Image. Ändert es sich, erscheint
+  der Eintrag wieder, mit der letzten Version als Erinnerung.
+- **Zuordnungen** neuer Images zu OpenCVE-Produkten, mit Vorschlägen und Suche, oder das Ausblenden von Images.
+
+Gespeichert wird in `inventar-arcane.json` und `produkte.json`, der vorige Stand bleibt jeweils als `.alt` liegen. Während einer
+Aktualisierung ist das Speichern gesperrt. Seltene Felder wie `zaehlt_als` oder `behoben` pflegst du weiter in der Datei.
 
 ## Zentral als Docker-Stack
 
@@ -122,7 +129,8 @@ Das Programm stellt nur GET-Anfragen, folgt keinen Weiterleitungen und verlangt 
 Umgebungsvariablen von Containern werden nicht abgerufen, nur die in den Images hinterlegten.
 
 Die Version wird in dieser Reihenfolge bestimmt: genauer Tag, Versionsvariable des Images
-(z. B. `REDIS_VERSION`), Versions-Label. Bleibt sie unbekannt, trage `version` in `inventar-arcane.json` ein.
+(z. B. `REDIS_VERSION`), Versions-Label. Bleibt sie unbekannt, trage sie im Web unter „Angaben“ oder als `version` in
+`inventar-arcane.json` ein.
 Die Angabe gilt, bis sich das Image ändert.
 
 Ist ein Agent nicht erreichbar, bleibt sein letzter Stand erhalten und wird im Bericht gekennzeichnet.
@@ -271,7 +279,8 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | `stacks.py`, `stacks.json` | Stack-Regeln, Vergleich mit dem Compose des Herstellers |
 | `tags.py` | Tag-Empfehlungen aus den Registries |
 | `report.py` | Text-, JSON- und HTML-Bericht |
-| `web.py` | Webserver: zeigt den Bericht, startet die Befehle als eigene Prozesse |
+| `web.py` | Webserver: Seiten, startet die Befehle als eigene Prozesse |
+| `angaben.py` | Fehlende Versionen und Zuordnungen finden und speichern |
 
 Grundsätze:
 
@@ -295,6 +304,7 @@ Nächste Schritte:
 3. Berichtsdateien gleich nur für den eigenen Benutzer lesbar schreiben, wie `arcane.write_private`. Unter Windows wirkt das nicht.
 4. Bewerten, ob eine Lücke im Einsatz relevant ist: von außen erreichbar, betroffene Funktion genutzt?
 5. Compose-Vorschläge je Stack ausgeben.
+6. Im Web einzelne CVEs als geprüft markieren, mit Begründung und nur für die aktuelle Version.
 
 ## Lizenz
 

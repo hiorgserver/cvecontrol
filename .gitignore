@@ -11,6 +11,8 @@
 /stacks.json
 /bericht*
 *.neu
+*.alt
+/lauf.log
 
 # Heruntergeladene CVE-Daten, falls hier abgelegt
 /daten/

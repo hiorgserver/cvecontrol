@@ -7,14 +7,17 @@ und der Speicher ist danach wieder frei.
 import html
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
-from . import report
+from . import angaben, cli, report
+from .sources import SourceError, Store
 
 REPORT = "bericht.html"
 LOG = "lauf.log"
@@ -22,6 +25,11 @@ STEP_LIMIT = 2 * 3600  # haengt ein Abruf, darf er die naechste Aktualisierung n
 STEPS = (("Software und Versionen aus Arcane lesen", ["arcane"]),
          ("CVE-Daten aktualisieren", ["aktualisieren"]),
          ("Bericht erstellen", ["bericht", "--html", REPORT + ".neu"]))
+
+
+# inventar ist eine Funktion: Welche Datei gilt, kann sich nach dem ersten Abruf aus Arcane aendern
+Files = namedtuple("Files", "daten produkte inventar")
+e = lambda s: html.escape(str(s))
 
 
 def _clock(stamp):
@@ -34,21 +42,28 @@ class Job:
     def __init__(self, options=(), command=None):
         self.command = command or [sys.executable, "-m", "cveabgleich", *options]
         self.lock = threading.Lock()
-        self.running, self.started, self.ended, self.states = False, None, None, []
+        self.running, self.started, self.ended, self.states, self.steps = False, None, None, [], STEPS
 
-    def start(self):
+    def start(self, steps=STEPS):
         with self.lock:
             if self.running:
                 return False
             self.running, self.started, self.ended = True, time.time(), None
-            self.states = ["offen"] * len(STEPS)
+            self.steps, self.states = steps, ["offen"] * len(steps)
         threading.Thread(target=self._run, daemon=True).start()
         return True
+
+    def edit(self, action):
+        """Aendert Angaben nur, solange kein Lauf dieselben Dateien liest und schreibt."""
+        with self.lock:
+            if self.running:
+                raise SourceError("Gerade läuft eine Aktualisierung. Bitte danach noch einmal speichern.")
+            action()
 
     def _run(self):
         try:
             with open(LOG, "w", encoding="utf-8") as log:
-                for i, (name, args) in enumerate(STEPS):
+                for i, (name, args) in enumerate(self.steps):
                     self.states[i] = "läuft"
                     log.write("== %s ==\n" % name)
                     log.flush()
@@ -81,29 +96,37 @@ class Job:
 
 def page(title, body, refresh=False):
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>%s"
-            "<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>%s</h1>%s</html>" % (
+            "<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}\nform{margin:.5rem 0}ul:has(input){list-style:none;padding:0}</style><h1>%s</h1>%s</html>" % (
                 "<meta http-equiv=refresh content=3>" if refresh else "", title, report.CSS, title, body))
 
 
-def report_page(job, mapping):
+def report_page(job, files):
     """Bericht mit Kopfzeile; die Datei selbst bleibt ohne sie, damit sie auch einzeln nutzbar ist."""
     try:
         with open(REPORT, encoding="utf-8") as f:
             text, stamp = f.read(), os.fstat(f.fileno()).st_mtime
     except FileNotFoundError:
-        return page("Upgrade-Rangliste", "<p>Es gibt noch keinen Bericht.</p>" + status_body(job, mapping))
-    bar = "<p>Bericht vom %s. <a href='/stand'>%s</a></p>" % (
-        _clock(stamp), "Aktualisierung läuft …" if job.running else "Aktualisieren")
+        return page("Upgrade-Rangliste", "<p>Es gibt noch keinen Bericht.</p>" + status_body(job, files))
+    bar = "<p>Bericht vom %s. <a href='/stand'>%s</a> · <a href='/angaben'>%s</a></p>" % (
+        _clock(stamp), "Aktualisierung läuft …" if job.running else "Aktualisieren", open_items(files))
     return text.replace(report.BAR, bar, 1)
 
 
-def status_body(job, mapping):
+def open_items(files):
+    try:
+        missing, _, loose, _ = angaben.overview(files.inventar(), files.produkte)
+    except SourceError:
+        return "Angaben nicht lesbar"
+    return "%d offene Angaben" % (len(missing) + len(loose)) if missing or loose else "Angaben"
+
+
+def status_body(job, files):
     out = []
-    if not os.path.exists(mapping):
-        out.append("<p class=hot>Die Produktzuordnung %s fehlt. Ohne sie wird kein Image abgeglichen.</p>" % html.escape(mapping))
+    if not os.path.exists(files.produkte):
+        out.append("<p class=hot>Die Produktzuordnung %s fehlt. Ohne sie wird kein Image abgeglichen.</p>" % e(files.produkte))
     if job.started:
         out.append("<ul>%s</ul>" % "".join("<li>%s: <b%s>%s</b></li>" % (
-            name, " class=hot" if state == "fehlgeschlagen" else "", state) for (name, _), state in zip(STEPS, job.states)))
+            name, " class=hot" if state == "fehlgeschlagen" else "", state) for (name, _), state in zip(job.steps, job.states)))
         seconds = int((job.ended or time.time()) - job.started)
         out.append("<p class=dim>Gestartet %s, %s %d:%02d Minuten.</p>" % (
             _clock(job.started), "Dauer" if job.ended else "läuft seit", *divmod(seconds, 60)))
@@ -125,18 +148,128 @@ def status_body(job, mapping):
     return "".join(out)
 
 
+def places(orte):
+    return "<span class=dim>%s</span>" % e(", ".join(sorted(set(orte))))
+
+
+def version_form(item, button):
+    hint = " <span class=dim>zuletzt %s</span>" % e(item["zuletzt"]) if item["zuletzt"] else ""
+    return ("<div class=app><b>%s</b> <span class=dim>%s</span><br>%s<form method=post action='/version'>"
+            "<input type=hidden name=image value='%s'><input type=hidden name=id value='%s'>"
+            "<input name=version value='%s' aria-label=Version placeholder='z. B. 2.45.6' maxlength=80> "
+            "<button>%s</button>%s</form></div>" % (
+                e(item["name"]), e(item["image"]), places(item["orte"]), e(item["image"]), e(item["id"]),
+                e(item["version"]), button, hint))
+
+
+def rule_text(rule):
+    rule = rule or {}
+    if rule.get("ignorieren"):
+        return "ausgeblendet: " + (rule.get("grund") or "ohne Angabe")
+    if rule.get("pruefen"):
+        return "von Hand prüfen: " + rule["pruefen"]
+    return ", ".join((rule.get("produkte") or []) + (rule.get("sammel") or [])) or "nicht zugeordnet"
+
+
+def inputs_page(job, files, saved=False):
+    missing, manual, loose, every = angaben.overview(files.inventar(), files.produkte)
+    out = ["<p><a href='/'>Zum Bericht</a></p>"]
+    if job.running:
+        out.append("<p class=hot>Gerade läuft eine Aktualisierung. Speichern geht erst danach wieder.</p>")
+    elif saved:
+        out.append("<div class=way>Gespeichert. Im Bericht erscheint es erst nach dem Neuberechnen, du kannst vorher weitere "
+                   "Angaben machen.<form method=post action='/bericht'><button>Bericht neu berechnen</button></form></div>")
+    if not every:
+        out.append("<p>Das Inventar ist noch leer. <a href='/stand'>Zuerst aktualisieren</a></p>")
+    elif not missing and not loose:
+        out.append("<p>Es fehlen keine Angaben.</p>")
+    link = lambda r: "<a href='/zuordnung?image=%s'>%s</a>" % (quote(r["repo"], safe=""), e(r["repo"]))
+    if loose:
+        out.append("<h2>Nicht zugeordnete Images</h2><ul>%s</ul>" % "".join(
+            "<li>%s %s</li>" % (link(r), places(r["orte"])) for r in loose))
+    if missing:
+        out.append("<h2>Fehlende Versionen</h2><p class=dim>Möglichst vollständig angeben. Die Angabe gilt, bis sich das Image "
+                   "ändert.</p>" + "".join(version_form(i, "Speichern") for i in missing))
+    if manual:
+        out.append("<h2>Von Hand eingetragene Versionen</h2><p class=dim>Leer speichern entfernt die Angabe.</p>"
+                   + "".join(version_form(i, "Ändern") for i in manual))
+    if every:
+        out.append("<h2>Alle Zuordnungen</h2><details><summary>%d Images</summary><div class=wrap><table>"
+                   "<tr><th>Image</th><th>Zuordnung</th></tr>%s</table></div></details>" % (len(every), "".join(
+                       "<tr><td>%s</td><td>%s</td></tr>" % (link(r), e(rule_text(r["regel"]))) for r in every)))
+    return page("Angaben", "".join(out))
+
+
+def rule_page(files, repo, words):
+    _, _, _, every = angaben.overview(files.inventar(), files.produkte)
+    item = next((r for r in every if r["repo"] == repo), None)
+    if item is None:
+        raise SourceError("Dieses Image steht nicht im Inventar")
+    rule = item["regel"] or {}
+    chosen = rule.get("produkte") or []
+    store = Store(files.daten)
+    try:
+        found = cli.suggest(store, repo, words.split() or None)
+        counts = {"%s/%s" % (v, p): n for v, p, n, _, _ in store.products()}
+    finally:
+        store.db.close()
+    # bisherige Auswahl immer zeigen, sonst ginge sie beim Speichern nach einer Suche verloren
+    names = list(chosen) + [n for n, _ in found if n not in chosen]
+    boxes = "".join("<li><label><input type=checkbox name=produkt value='%s'%s> %s</label> <span class=dim>%d CVEs</span></li>" % (
+        e(n), " checked" if n in chosen else "", e(n), counts.get(n, 0)) for n in names)
+    hidden = "<input type=hidden name=image value='%s'>" % e(repo)
+    out = ["<p><a href='/angaben'>Zurück zu den Angaben</a></p><p><b>%s</b> %s<br>Bisher: %s</p>" % (
+        e(repo), places(item["orte"]), e(rule_text(item["regel"])))]
+    if not counts:
+        out.append("<p class=hot>Es sind noch keine CVE-Daten geladen. <a href='/stand'>Zuerst aktualisieren</a></p>")
+    out.append("<form action='/zuordnung'>%s<input name=suche value='%s' aria-label=Suchbegriff placeholder='Name der Anwendung'> "
+               "<button>Suchen</button></form>" % (hidden, e(words)))
+    out.append("<h2>Produkte in OpenCVE</h2>")
+    if boxes:
+        out.append("<p class=dim>Oft gehören mehrere Namen zu einer Anwendung. Fehlt einer, fehlen dessen CVEs.</p>"
+                   "<form method=post action='/zuordnung'>%s<ul>%s</ul><p><label>Anzeigename <input name=name value='%s' maxlength=80>"
+                   "</label></p><button name=aktion value=zuordnen>Zuordnen</button></form>" % (hidden, boxes, e(rule.get("name") or "")))
+    else:
+        out.append("<p>Keine Vorschläge. Suche nach dem Namen der Anwendung oder des Herstellers.</p>")
+    out.append("<h2>Nicht abgleichen</h2><form method=post action='/zuordnung'>%s<button name=aktion value=eigen>Eigenes Image</button> "
+               "<button name=aktion value=ohne>Nicht in OpenCVE</button></form>"
+               "<p class=dim>Ausgeblendete Images stehen am Ende des Berichts.</p>" % hidden)
+    return page("Zuordnung", "".join(out))
+
+
 class Handler(BaseHTTPRequestHandler):
-    job, mapping = None, "produkte.json"
+    job, files = None, None
     timeout = 30
 
     def do_GET(self):
-        path = urlsplit(self.path).path
+        self.guarded(self.get)
+
+    def do_POST(self):
+        self.guarded(self.post)
+
+    def guarded(self, action):
+        """Erwartbare Fehler als Seite zeigen, statt die Verbindung abzubrechen."""
+        try:
+            action()
+        except (SourceError, sqlite3.Error) as exc:
+            self.reply(400 if isinstance(exc, SourceError) else 503,
+                       page("Nicht möglich", "<p class=hot>%s</p><p><a href='/angaben'>Zurück zu den Angaben</a></p>" % e(exc)))
+
+    def get(self):
+        url = urlsplit(self.path)
+        path, query = url.path, {k: v[0] for k, v in parse_qs(url.query).items()}
         if path == "/":
-            self.reply(200, report_page(self.job, self.mapping))
+            self.reply(200, report_page(self.job, self.files))
         elif path == "/stand":
-            self.reply(200, page("Aktualisierung", "<p><a href='/'>Zum Bericht</a></p>" + status_body(self.job, self.mapping),
+            self.reply(200, page("Aktualisierung", "<p><a href='/'>Zum Bericht</a></p>" + status_body(self.job, self.files),
                                  self.job.running))
-        elif path == "/aktualisieren":
+        elif path == "/angaben":
+            self.reply(200, inputs_page(self.job, self.files, "gespeichert" in query))
+        elif path == "/zuordnung" and query.get("image"):
+            self.reply(200, rule_page(self.files, query["image"], query.get("suche", "")))
+        elif path in ("/version", "/zuordnung"):
+            self.redirect("/angaben")
+        elif path in ("/aktualisieren", "/bericht"):
             # Nach einer zwischenzeitlichen Anmeldung kommt der Browser per GET zurueck; das startet bewusst nichts
             self.redirect("/stand")
         elif path == "/gesund":
@@ -144,20 +277,39 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404, page("Nicht gefunden", "<p><a href='/'>Zum Bericht</a></p>"))
 
-    def do_POST(self):
+    def post(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if not 0 <= length <= 10000:
             return self.reply(400, page("Ungültige Anfrage", ""))
-        self.rfile.read(length)
-        if urlsplit(self.path).path != "/aktualisieren":
+        form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"), keep_blank_values=True)
+        path, one = urlsplit(self.path).path, lambda name: form.get(name, [""])[0]
+        if path not in ("/aktualisieren", "/bericht", "/version", "/zuordnung"):
             return self.reply(404, page("Nicht gefunden", ""))
         if not self.same_site():
             return self.reply(403, page("Abgelehnt", "<p>Die Anfrage kam von einer fremden Seite.</p>"))
-        self.job.start()
-        self.redirect("/stand")
+        if path in ("/aktualisieren", "/bericht"):
+            self.job.start(STEPS if path == "/aktualisieren" else STEPS[-1:])
+            return self.redirect("/stand")
+        if path == "/version":
+            self.job.edit(lambda: angaben.set_version(self.files.inventar(), one("image"), one("id"), one("version")))
+        else:
+            self.save_rule(one("image"), one("aktion"), form.get("produkt", []), one("name"))
+        self.redirect("/angaben?gespeichert=1")
+
+    def save_rule(self, repo, action, products, name):
+        if all(r["repo"] != repo for r in angaben.overview(self.files.inventar(), self.files.produkte)[3]):
+            raise SourceError("Dieses Image steht nicht im Inventar")
+        known = ()
+        if products:
+            store = Store(self.files.daten)
+            try:
+                known = {"%s/%s" % p[:2] for p in store.products()}
+            finally:
+                store.db.close()
+        self.job.edit(lambda: angaben.set_rule(self.files.produkte, repo, action, products, name, known))
 
     def same_site(self):
         """Die Anmeldung am Proxy steckt im Cookie, fremde Seiten koennten sie sonst mitbenutzen."""
@@ -190,14 +342,14 @@ class Handler(BaseHTTPRequestHandler):
             super().log_message(form, *args)
 
 
-def server(host, port, job, mapping="produkte.json"):
-    return ThreadingHTTPServer((host, port), type("Web", (Handler,), {"job": job, "mapping": mapping}))
+def server(host, port, job, files):
+    return ThreadingHTTPServer((host, port), type("Web", (Handler,), {"job": job, "files": files}))
 
 
-def serve(host, port, options, mapping):
+def serve(host, port, options, files):
     if hasattr(os, "umask"):
         os.umask(0o077)  # Bericht und Protokoll zeigen Schwachstellen
-    with server(host, port, Job(options), mapping) as httpd:
+    with server(host, port, Job(options), files) as httpd:
         print("Bericht unter http://%s:%d" % (host, httpd.server_port), file=sys.stderr)
         try:
             httpd.serve_forever()

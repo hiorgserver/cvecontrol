@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from . import arcane, match, report, stacks, tags, web
+from . import arcane, match, report, stacks, tags
 from . import versions as V
 from .env import load_env
 from .images import split_image
@@ -319,7 +319,9 @@ def main(argv=None):
             options = ["--daten", args.daten, "--produkte", args.produkte, "--stacks", args.stacks]
             if args.inventar:
                 options += ["--inventar", args.inventar]
-            return web.serve(args.host, args.port, options, args.produkte)
+            from . import angaben, web  # greifen selbst auf dieses Modul zu
+            return web.serve(args.host, args.port, options,
+                             web.Files(args.daten, args.produkte, lambda: angaben.inventory_path(args.inventar)))
         store = Store(args.daten)
         if args.cmd == "aktualisieren":
             store.update_kb(log)

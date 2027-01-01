@@ -1,4 +1,5 @@
 import http.client
+import json
 import os
 import sys
 import tempfile
@@ -6,8 +7,10 @@ import threading
 import time
 import unittest
 from unittest import mock
+from urllib.parse import urlencode
 
-from cveabgleich import report, web
+from cveabgleich import arcane, report, web
+from cveabgleich.sources import Store
 
 # Ersetzt die echten Befehle: schreibt wie 'bericht' eine Datei und scheitert auf Wunsch
 FAKE = """
@@ -27,7 +30,8 @@ class Web(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(tmp.name)
         self.job = web.Job(command=[sys.executable, "-c", FAKE])
-        httpd = web.server("127.0.0.1", 0, self.job)
+        self.files = web.Files("daten", "produkte.json", lambda: "inventar-arcane.json")
+        httpd = web.server("127.0.0.1", 0, self.job, self.files)
         httpd.RequestHandlerClass.log_message = lambda *_: None
         self.port = httpd.server_port
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -41,6 +45,34 @@ class Web(unittest.TestCase):
         conn.request(method, path, headers={k.replace("_", "-"): v for k, v in headers.items()})
         answer = conn.getresponse()
         return answer, answer.read().decode()
+
+    def send(self, path, **fields):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", path, urlencode(fields, doseq=True), {"Content-Type": "application/x-www-form-urlencoded"})
+        answer = conn.getresponse()
+        return answer.status, answer.read().decode()
+
+    def prepare(self):
+        """Zwei Server mit demselben Image ohne Version, ein nicht zugeordnetes und ein Eintrag mit Sonderfeldern."""
+        entry = lambda server, image, version=None, image_id="sha256:1": {
+            "server": server, "stack": "s", "image": image, "imageId": image_id, "version": version, "versionsquelle": version and "Tag"}
+        self.save("inventar-arcane.json", {"stand": "x", "hinweise": [], "eintraege": [
+            entry("a", "acme/agent:latest"), entry("b", "acme/agent:latest"), entry("c", "acme/agent:latest", image_id="sha256:2"),
+            entry("a", "foo/<neu>:1.2.3", "1.2.3"), entry("a", "acme/app:1.0.0", "1.0.0")]})
+        self.save("produkte.json", {"acme/agent": {"produkte": ["acme/agent"]},
+                                    "acme/app": {"produkte": ["acme/app"], "quelle": "docker.io/acme/app", "behoben": {"CVE-1": "1.0"}}})
+        store = Store("daten")
+        store.db.executemany("INSERT INTO pc VALUES(?,?,?)", [("acme", "agent", "CVE-1"), ("acme", "app", "CVE-1"), ("neu", "neu", "CVE-2")])
+        store.db.commit()
+        store.db.close()
+
+    def save(self, name, data):
+        self.touch(name, json.dumps(data))
+
+    def load(self, name):
+        with open(name, encoding="utf-8") as f:
+            return json.load(f)
 
     def finish(self):
         if os.path.exists("warten"):
@@ -103,6 +135,78 @@ class Web(unittest.TestCase):
             self.assertEqual(self.ask("POST", "/aktualisieren", **headers)[0].status, 403)
         self.assertEqual(self.ask("GET", "/aktualisieren")[0].status, 303)
         self.assertIsNone(self.job.started)
+
+    def test_version(self):
+        self.prepare()
+        self.touch("bericht.html", report.BAR)
+        self.assertIn("3 offene Angaben", self.ask("GET", "/")[1])
+        self.assertIn("ist keine lesbare Version", self.send("/version", image="acme/agent:latest", id="sha256:1", version="neu")[1])
+        self.assertEqual(self.send("/version", image="acme/agent:latest", id="sha256:1", version=" 2.45.6 ")[0], 303)
+        rows = self.load("inventar-arcane.json")["eintraege"]
+        self.assertEqual([r["version"] for r in rows], ["2.45.6", "2.45.6", None, "1.2.3", "1.0.0"])
+        self.assertIsNone(self.load("inventar-arcane.json.alt")["eintraege"][0]["version"])
+        self.assertIn("Von Hand eingetragene", self.ask("GET", "/angaben")[1])
+        # ermittelte Versionen lassen sich nicht ueberschreiben
+        self.assertEqual(self.send("/version", image="acme/app:1.0.0", id="sha256:1", version="9.9.9")[0], 400)
+        self.send("/version", image="acme/agent:latest", id="sha256:1", version="")
+        self.assertIsNone(self.load("inventar-arcane.json")["eintraege"][0]["version"])
+
+    def test_rule(self):
+        self.prepare()
+        body = self.ask("GET", "/angaben")[1]
+        self.assertIn("foo/&lt;neu&gt;", body)
+        self.assertNotIn("<neu>", body)
+        body = self.ask("GET", "/zuordnung?image=foo%2F%3Cneu%3E")[1]
+        self.assertIn("value='neu/neu'", body)
+        self.assertEqual(self.send("/zuordnung", image="foo/<neu>", aktion="zuordnen", produkt=["neu/neu"], name="Neu")[0], 303)
+        self.assertEqual(self.load("produkte.json")["foo/<neu>"], {"produkte": ["neu/neu"], "name": "Neu"})
+        for fields in ({"produkt": ["gibt/esnicht"]}, {}, {"aktion": "quatsch"}, {"image": "nicht/da", "produkt": ["neu/neu"]}):
+            self.assertEqual(self.send("/zuordnung", **dict({"image": "foo/<neu>", "aktion": "zuordnen"}, **fields))[0], 400)
+        self.send("/zuordnung", image="acme/app", aktion="eigen")
+        rule = self.load("produkte.json")["acme/app"]
+        self.assertEqual((rule["ignorieren"], rule["grund"], rule["quelle"]), (True, "eigene Images", "docker.io/acme/app"))
+        self.send("/zuordnung", image="acme/app", aktion="zuordnen", produkt=["acme/app"])
+        self.assertEqual(self.load("produkte.json")["acme/app"],
+                         {"produkte": ["acme/app"], "quelle": "docker.io/acme/app", "behoben": {"CVE-1": "1.0"}})
+
+    def test_search_keeps_selection(self):
+        self.prepare()
+        body = self.ask("GET", "/zuordnung?image=acme%2Fapp&suche=neu")[1]
+        self.assertIn("value='acme/app' checked", body)
+        self.assertIn("value='neu/neu'>", body)
+
+    def test_no_edit_during_update(self):
+        self.prepare()
+        self.touch("warten")
+        self.job.start()
+        before = self.load("inventar-arcane.json")
+        status, body = self.send("/version", image="acme/agent:latest", id="sha256:1", version="2.0.0")
+        self.assertEqual(status, 400)
+        self.assertIn("läuft eine Aktualisierung", body)
+        self.assertEqual(self.load("inventar-arcane.json"), before)
+
+    def test_report_only(self):
+        self.send("/bericht")
+        self.finish()
+        self.assertEqual(self.job.states, ["fertig"])
+        with open("lauf.log") as f:
+            self.assertNotIn("arcane", f.read())
+
+    def test_broken_file_is_shown_and_kept(self):
+        self.prepare()
+        self.touch("produkte.json", "{kaputt")
+        self.assertEqual(self.ask("GET", "/angaben")[0].status, 400)
+        self.send("/zuordnung", image="acme/app", aktion="eigen")
+        with open("produkte.json") as f:
+            self.assertEqual(f.read(), "{kaputt")
+
+    def test_manual_version_after_refresh(self):
+        new = lambda server, image_id: {"server": server, "image": "x:latest", "imageId": image_id, "version": None, "versionsquelle": None}
+        old = {"eintraege": [dict(new("a", "1"), version="2.0.0", versionsquelle="von Hand")]}
+        rows = arcane.merge(old, [new("a", "1"), new("b", "1"), new("a", "2")], [], [])
+        self.assertEqual([(r["version"], r.get("zuletzt")) for r in rows["eintraege"]], [("2.0.0", None), ("2.0.0", None), (None, "2.0.0")])
+        rows = arcane.merge(rows, [new("a", "2")], [], [])
+        self.assertEqual(rows["eintraege"][0]["zuletzt"], "2.0.0")
 
     def test_only_known_paths(self):
         self.touch("produkte.json", "geheim")

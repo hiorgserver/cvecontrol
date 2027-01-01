@@ -236,10 +236,22 @@ def collect(client, log=print, stopped=False):
 def merge(old, entries, notes, missing):
     """Uebernimmt von Hand eingetragene Versionen und den letzten Stand nicht erreichbarer Server."""
     known = {(e.get("server"), e.get("image"), e.get("imageId")): e for e in old.get("eintraege", [])}
+    manual = [e for e in old.get("eintraege", []) if e.get("versionsquelle") == "von Hand" and e.get("version")]
+    # Gleiche Pruefsumme heisst gleicher Inhalt: gilt auch auf einem Server, der erst jetzt dazukommt
+    same = {(e.get("image"), e.get("imageId")): e for e in manual}
+    last = {(e.get("server"), e.get("image")): e["version"] for e in manual}
     for e in entries:
-        before = known.get((e["server"], e["image"], e["imageId"]))
-        if e["version"] is None and before and before.get("version"):
-            e["version"], e["versionsquelle"] = before["version"], "von Hand"
+        if e["version"] is not None:
+            continue
+        before = known.get((e["server"], e["image"], e["imageId"])) or {}
+        found = before if before.get("version") else same.get((e["image"], e["imageId"]))
+        if found:
+            e["version"], e["versionsquelle"] = found["version"], "von Hand"
+            continue
+        # nur als Gedaechtnisstuetze beim Eintragen, gerechnet wird damit nicht
+        hint = last.get((e["server"], e["image"])) or before.get("zuletzt")
+        if hint:
+            e["zuletzt"] = hint
     kept = [dict(e, veraltet=True) for e in old.get("eintraege", []) if e.get("server") in missing]
     return {"stand": time.strftime("%Y-%m-%d %H:%M"), "hinweise": notes, "eintraege": entries + kept}
 
