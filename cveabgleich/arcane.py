@@ -222,6 +222,10 @@ def collect(client, log=print, stopped=False):
                      "imageId": image_id, "version": version, "versionsquelle": source, "arcane": state}
             if (c.get("image") or "sha256:").startswith("sha256:") and not tag:
                 entry["tag_unbekannt"] = True
+            if version is None or (source == "Tag" and V.precision(version) < 3):
+                # Im containerd-Speicher von Docker ist die imageId selbst die Pruefsumme aus der Registry
+                found_in = [d.rpartition("@")[2] for d in (detail(image_id) or {}).get("repoDigests") or []]
+                entry["pruefsummen"] = sorted({d for d in found_in + [image_id] if d.startswith("sha256:")})
             if state.get("neueste"):
                 entry["neueste"] = state["neueste"]
             found[(image, image_id, stack)] = entry
@@ -241,9 +245,11 @@ def merge(old, entries, notes, missing):
     same = {(e.get("image"), e.get("imageId")): e for e in manual}
     last = {(e.get("server"), e.get("image")): e["version"] for e in manual}
     for e in entries:
+        before = known.get((e["server"], e["image"], e["imageId"])) or {}
+        if before.get("versionsquelle") == "Registry" and "pruefsummen" in e:
+            e["version"], e["versionsquelle"] = before["version"], "Registry"  # gleicher Inhalt, keine neue Suche noetig
         if e["version"] is not None:
             continue
-        before = known.get((e["server"], e["image"], e["imageId"])) or {}
         found = before if before.get("version") else same.get((e["image"], e["imageId"]))
         if found:
             e["version"], e["versionsquelle"] = found["version"], "von Hand"

@@ -270,6 +270,7 @@ def read_arcane(args, log):
     if missing and not entries:
         raise SourceError("Kein Server konnte gelesen werden. " + "; ".join(notes))
     data = arcane.merge(old, entries, notes, missing)
+    data["hinweise"] += tags.find_versions(data["eintraege"], load(args.produkte, {}), log)
     arcane.write_private(target, data)
     unknown = [e for e in data["eintraege"] if not e.get("version")]
     print("%d Images auf %d Servern nach %s geschrieben" % (

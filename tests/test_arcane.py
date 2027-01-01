@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
-from cveabgleich import arcane, cli
+from cveabgleich import arcane, cli, tags
 from cveabgleich.env import load_env
 from cveabgleich.sources import SourceError
 
@@ -120,6 +120,18 @@ class Server(unittest.TestCase):
         self.assertEqual([(e["stack"], e["dienste"], e.get("tag_unbekannt")) for e in got],
                          [("shop", ["web", "cron"], None), (None, [], None), ("shop", ["db"], True)])
 
+    def test_digests_for_registry_lookup(self):
+        self.api.agents = [{"id": "0", "name": "a"}]
+        self.api.containers = {"0": [box("x/app:latest", image_id="sha256:1"), box("x/app:1.2.3", image_id="sha256:2")]}
+        self.api.images = {"sha256:1": {"repoDigests": ["x/app@sha256:9"]}}
+        first, exact = self.collect()[0]
+        self.assertEqual(first["pruefsummen"], ["sha256:1", "sha256:9"])
+        self.assertNotIn("pruefsummen", exact)
+        # gleicher Inhalt: das letzte Ergebnis gilt weiter, auch wenn die Registry gerade nicht antwortet
+        old = {"eintraege": [dict(first, version="4.0.1", versionsquelle="Registry")]}
+        merged = arcane.merge(old, [first], [], [])["eintraege"][0]
+        self.assertEqual((merged["version"], merged["versionsquelle"]), ("4.0.1", "Registry"))
+
     def test_paging(self):
         self.api.agents = [{"id": "0", "name": "a"}]
         self.api.containers = {"0": [box("x/a%d:1.0.0" % i) for i in range(250)]}
@@ -143,7 +155,9 @@ class Server(unittest.TestCase):
         self.api.agents = [{"id": "0", "name": "a"}, {"id": "1", "name": "b"}]
         self.api.containers = {"0": [box("x/app:latest", image_id="sha256:1")], "1": [box("y/app:1.0.0")]}
         self.api.images = {"sha256:1": {"config": {}}, "sha256:2": {"config": {}}}
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"ARCANE_API_KEY": KEY}):
+        registry = mock.Mock(tags=mock.Mock(return_value=[]))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"ARCANE_API_KEY": KEY}), \
+                mock.patch.object(tags, "Registry", return_value=registry):
             path = tmp + "/inv.json"
 
             def run():

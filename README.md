@@ -138,7 +138,10 @@ Das Programm stellt nur GET-Anfragen, folgt keinen Weiterleitungen und verlangt 
 Umgebungsvariablen von Containern werden nicht abgerufen, nur die in den Images hinterlegten.
 
 Die Version wird in dieser Reihenfolge bestimmt: genauer Tag, Versionsvariable des Images
-(z. B. `REDIS_VERSION`), Versions-Label. Bleibt sie unbekannt, trage sie im Web unter „Angaben“ oder als `version` in
+(z. B. `REDIS_VERSION`), Versions-Label. Fehlt alles, etwa bei `latest`, sucht das Programm in der öffentlichen Registry den
+Versions-Tag mit demselben Inhalt (gleiche Prüfsumme). Das geht nicht bei selbst gebauten Images und bei privaten Registries nur,
+wenn sie das Original unverändert spiegeln und `quelle` gesetzt ist (siehe [Tags](#tags-für-automatische-patches)).
+Verglichen werden je Image höchstens 200 Tags. Bleibt die Version unbekannt, trage sie im Web unter „Angaben“ oder als `version` in
 `inventar-arcane.json` ein.
 Die Angabe gilt, bis sich das Image ändert.
 
@@ -264,7 +267,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
   Bei Nextcloud nennen die Daten zum Beispiel auch vierstellige Versionen, die es nur in der Enterprise-Ausgabe gibt.
 - Lokale Abweichungen vom Compose des Herstellers (Override-Dateien) werden nicht berücksichtigt.
 - Übertragen werden nur Produktnamen (an NVD) und CVE-Nummern (an MITRE), von GitHub werden die Compose-Dateien
-  der erkannten Stacks geladen, bei öffentlichen Registries die Tags der genutzten Images abgefragt; keine Servernamen.
+  der erkannten Stacks geladen, bei öffentlichen Registries die Tags und Prüfsummen der genutzten Images abgefragt; keine Servernamen.
 - Discourse und der OpenCVE-Webserver nennen ihre Version nicht im Image, sie muss von Hand ins Inventar. Nach jedem Neubau
   des Images neu eintragen. Bei Discourse steht sie im Container in `/var/www/discourse/lib/version.rb`; `-latest` ist ein
   Entwicklungsstand vor dem Release, der genaue Commit wird nicht berücksichtigt.
@@ -286,7 +289,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | `versions.py` | Versionen und Bereiche lesen und vergleichen |
 | `match.py` | Urteil je CVE und Quelle, Stufe, Zielversionen |
 | `stacks.py`, `stacks.json` | Stack-Regeln, Vergleich mit dem Compose des Herstellers |
-| `tags.py` | Tag-Empfehlungen aus den Registries |
+| `tags.py` | Registries: Tag-Empfehlungen, Version zu einem Tag wie `latest` |
 | `report.py` | Text-, JSON- und HTML-Bericht |
 | `web.py` | Webserver: Seiten, startet die Befehle als eigene Prozesse |
 | `logo.svg` | Zeichen für Favicon und Kopf der Webseite; mit Schriftzug in `logo/` |

@@ -12,16 +12,19 @@ import urllib.request
 
 from . import match
 from . import versions as V
+from .images import split_image
 from .sources import NET_ERRORS, SourceError, retry
 
 HOSTS = {"docker.io": "registry-1.docker.io", "ghcr.io": "ghcr.io", "quay.io": "quay.io",
          "registry.gitlab.com": "registry.gitlab.com", "docker.n8n.io": "docker.n8n.io"}
 MAX_AGE = 6 * 3600
 MAX_PAGES = 30
+MAX_CHECKS = 200  # Tags je Image, deren Pruefsumme verglichen wird
 _ACCEPT = ", ".join("application/vnd." + t for t in (
     "oci.image.index.v1+json", "docker.distribution.manifest.list.v2+json", "oci.image.manifest.v1+json",
     "docker.distribution.manifest.v2+json"))
 _TAG = re.compile(r"^(v?)(\d+(?:\.\d+)*)(-[a-z][\w.-]*)?$")
+_DATED = re.compile(r"^20\d\d\.\d\d\.\d\d$")
 _CHANNEL = re.compile(r"^(latest|stable|lts|main|master|edge)$")
 
 
@@ -223,6 +226,83 @@ def advise(store, rows, log=print, offline=False, registry=None):
                     "behebt": sum(c.status(at) == match.NO for c in row["hit"])}
         row["tagrat"] = {"nah": option(near), "fern": option(far), "gefunden": bool(found)}
     return rows
+
+
+def _candidates(tags, tag):
+    """Versions-Tags, die zum laufenden Tag passen: gleiche Variante zuerst, darin die neuesten zuerst."""
+    now = split_tag(tag)
+    suffix = now[2] if now else "" if not tag or _CHANNEL.match(tag) else "-" + tag
+    got = [(t, split_tag(t)) for t in tags]
+    got = [(t, g) for t, g in got if g and len(g[1]) > 1 and (not now or g[1][:len(now[1])] == now[1])]
+    return [t for t, _ in sorted(got, key=lambda x: (x[1][2] == suffix, x[1][1], -len(x[1][2])), reverse=True)][:MAX_CHECKS]
+
+
+def _best(hits):
+    """Genaueste Version unter Tags mit demselben Inhalt; None, wenn sie sich widersprechen."""
+    def rank(t):
+        k = V.parse(t, True)
+        return not _DATED.match(t), V.precision(t), k[1] >= 0  # 2024.07.01 ist evtl. nur das Baudatum
+    hits = [t for t in hits if V.parse(t, True)]
+    if not hits:
+        return None
+    top = max(map(rank, hits))
+    hits = [t for t in hits if rank(t) == top]
+    return min(hits, key=len) if len({V.parse(t, True) for t in hits}) == 1 else None
+
+
+def version_by_digest(registry, place, tag, digests):
+    """Version eines beweglichen Tags (latest): der Versions-Tag, der in der Registry auf denselben Inhalt zeigt."""
+    def check(t):
+        try:
+            return retry(lambda: registry.digest(*place, t), NET_ERRORS)
+        except SourceError as exc:
+            if str(exc).endswith("HTTP 404"):
+                return None  # Tag wurde inzwischen geloescht
+            raise
+
+    todo = _candidates(retry(lambda: registry.tags(*place), NET_ERRORS), tag)
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for i in range(0, len(todo), 32):
+            part = todo[i:i + 32]
+            hits = [t for t, d in zip(part, pool.map(check, part)) if d in digests]
+            if hits:
+                return _best(hits)
+    return None
+
+
+def find_versions(entries, rules, log=print, registry=None):
+    """Ergaenzt fehlende und ungenaue Versionen im Arcane-Inventar; liefert Hinweise."""
+    registry, jobs, notes = registry or Registry(), {}, []
+    for e in entries:
+        digests = e.pop("pruefsummen", None)
+        repo, tag = split_image(e["image"])
+        rule = rules.get(repo) or {}
+        place = locate(e["image"], rule)
+        vague = e["version"] is None or (e.get("versionsquelle") == "Tag" and V.precision(e["version"]) < 3)
+        if digests and place and vague and not rule.get("ignorieren") and not rule.get("pruefen"):
+            jobs.setdefault((place, tag, tuple(sorted(digests))), []).append(e)
+    if jobs:
+        log("Suche Versionen von %d Images in den Registries ..." % len(jobs))
+
+    def search(job):
+        try:
+            return version_by_digest(registry, *job)
+        except (SourceError, ValueError) + NET_ERRORS as exc:
+            return exc
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(search, jobs))
+    for version, members in zip(found, jobs.values()):
+        if isinstance(version, Exception):
+            # 401 und 404: lokal gebautes Image, das es in der Registry nicht gibt
+            if not re.search(r"HTTP 40[14]$", str(version)):
+                notes.append("Version von %s nicht in der Registry gesucht: %s" % (
+                    members[0]["image"], getattr(version, "reason", version)))
+            continue
+        for e in members if version else ():
+            e["version"], e["versionsquelle"] = version, "Registry"
+            e.pop("zuletzt", None)
+    return notes
 
 
 def name_of(row, tag):

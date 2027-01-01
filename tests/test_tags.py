@@ -119,3 +119,47 @@ class Tags(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VersionByDigest(unittest.TestCase):
+    def find(self, image, points, digests=("sha256:run",), rules=None, version=None):
+        entry = {"image": image, "version": version, "versionsquelle": version and "Tag", "pruefsummen": list(digests)}
+        registry = mock.Mock()
+        registry.tags.return_value = list(points)
+        registry.digest.side_effect = lambda host, repo, tag: points[tag]
+        notes = tags.find_versions([entry], rules or {}, lambda *_: None, registry)
+        self.assertNotIn("pruefsummen", entry)
+        return entry["version"], entry["versionsquelle"], notes, registry
+
+    def test_latest(self):
+        points = {"latest": "sha256:new", "2.46.0": "sha256:new", "2.45.6": "sha256:run", "2.45.6-alpine": "sha256:x",
+                  "2.45": "sha256:run", "2.45.6-rc1": "sha256:run", "main": "sha256:run"}
+        self.assertEqual(self.find("x/app:latest", points)[:3], ("2.45.6", "Registry", []))
+        self.assertEqual(self.find("x/app:latest", {"7.4.0-v8": "sha256:run", "7.4.0-v7": "sha256:x"})[0], "7.4.0-v8")
+        self.assertIsNone(self.find("x/app:latest", {"2.46.0": "sha256:new"})[0])
+
+    def test_branch_tag_only_within_its_branch(self):
+        points = {"v1.10": "sha256:run", "v1.10.3": "sha256:run", "v1.11.0": "sha256:run"}
+        self.assertEqual(self.find("x/app:v1.10", points, version="v1.10")[:2], ("v1.10.3", "Registry"))
+        self.assertEqual(self.find("x/app:v1.10", {"v1.10.3": "sha256:x"}, version="v1.10")[:2], ("v1.10", "Tag"))
+
+    def test_contradiction_and_build_dates(self):
+        self.assertIsNone(self.find("x/app", {"1.2.3": "sha256:run", "1.2.4": "sha256:run"})[0])
+        self.assertEqual(self.find("x/app", {"2026.12.01": "sha256:run", "4.1.0": "sha256:run"})[0], "4.1.0")
+
+    def test_not_asked(self):
+        for image, digests, rules in (("reg.example.com/x/app:latest", ("sha256:run",), {}), ("x/app:latest", (), {}),
+                                      ("x/app:latest", ("sha256:run",), {"x/app": {"ignorieren": True}})):
+            got = self.find(image, {"1.0.0": "sha256:run"}, digests, rules)
+            self.assertIsNone(got[0])
+            got[3].tags.assert_not_called()
+        rules = {"x/app": {"quelle": "docker.io/x/app"}}
+        self.assertEqual(self.find("reg.example.com/x/app:latest", {"1.0.0": "sha256:run"}, rules=rules)[0], "1.0.0")
+
+    def test_errors(self):
+        for text, noted in (("docker.io/x/app: HTTP 401", 0), ("docker.io/x/app: HTTP 429", 1)):
+            entry = {"image": "x/app", "version": None, "versionsquelle": None, "pruefsummen": ["sha256:run"]}
+            registry = mock.Mock()
+            registry.tags.side_effect = SourceError(text)
+            self.assertEqual(len(tags.find_versions([entry], {}, lambda *_: None, registry)), noted)
+            self.assertIsNone(entry["version"])

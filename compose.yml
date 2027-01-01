@@ -1,29 +1,29 @@
 # Einrichtung: siehe README, Abschnitt "Zentral als Docker-Stack". Werte kommen aus .env.
 services:
   cvecontrol:
-    image: ${CVECONTROL_IMAGE:-ghcr.io/hiorgserver/cvecontrol:latest}
+    image: ${CVECONTROL_IMAGE:-ghcr.io/hiorgserver/cvecontrol}:${CVECONTROL_VERSION:-latest}
     restart: unless-stopped
     init: true
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges=true"]
     environment:
-      ARCANE_URL: ${ARCANE_URL:-}
-      ARCANE_API_KEY: ${ARCANE_API_KEY:-}
-      NVD_API_KEY: ${NVD_API_KEY:-}
-      TZ: ${TZ:-Europe/Berlin}
+      - ARCANE_URL
+      - ARCANE_API_KEY
+      - NVD_API_KEY
+      - TZ=${TZ:-Europe/Berlin}
     volumes:
       - daten:/daten
     # Bewusst kein "ports": Das Programm hat keine eigene Anmeldung, erreichbar ist es nur über Traefik.
     networks: [traefik]
     labels:
-      traefik.enable: "true"
-      traefik.docker.network: ${TRAEFIK_NETZ:-traefik}
-      traefik.http.routers.cvecontrol.rule: Host(`${CVECONTROL_HOST:?fehlt in .env}`)
-      traefik.http.routers.cvecontrol.middlewares: ${AUTH_MIDDLEWARE:-authentik@docker}
-      traefik.http.routers.cvecontrol.service: cvecontrol
-      traefik.http.services.cvecontrol.loadbalancer.server.port: "8080"
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETZ:-traefik}
+      - traefik.http.routers.cvecontrol.rule=Host(`${CVECONTROL_HOST:?fehlt in .env}`)
+      - traefik.http.routers.cvecontrol.middlewares=${AUTH_MIDDLEWARE:-authentik@docker}
+      - traefik.http.routers.cvecontrol.service=cvecontrol
+      - traefik.http.services.cvecontrol.loadbalancer.server.port=8080
 
 volumes:
   daten:
