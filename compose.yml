@@ -23,6 +23,9 @@ services:
       - traefik.http.routers.cvecontrol.rule=Host(`${CVECONTROL_HOST:?fehlt in .env}`)
       - traefik.http.routers.cvecontrol.middlewares=${AUTH_MIDDLEWARE:-authentik@docker}
       - traefik.http.routers.cvecontrol.service=cvecontrol
+      # Links für die KI: ohne Anmeldung, dafür mit kurzlebigem Token in der Adresse. Wer das nicht nutzt, löscht beide Zeilen.
+      - traefik.http.routers.cvecontrol-ki.rule=Host(`${CVECONTROL_HOST:?fehlt in .env}`) && PathPrefix(`/ki/`)
+      - traefik.http.routers.cvecontrol-ki.service=cvecontrol
       - traefik.http.services.cvecontrol.loadbalancer.server.port=8080
 
 volumes:

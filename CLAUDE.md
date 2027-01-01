@@ -9,7 +9,7 @@ gehört dorthin, Begründungen für einzelne Codestellen als Kommentar in den Co
 - Vor jedem Push den Diff auf Schlüssel und interne Namen prüfen. Die echten Namen stehen in `inventar-arcane.json` und `.env`,
   beide lokal. Nie `git add -f` für ignorierte Dateien verwenden.
 - Den Inhalt von `.env` nie ausgeben, auch nicht in Fehlermeldungen oder Logs.
-- `produkte.json` und `inventar-arcane.json` sind von Hand ergänzt und nirgends gesichert: vor Änderungen kopieren, nie neu anlegen.
+- `produkte.json`, `inventar-arcane.json` und `bewertungen.json` sind von Hand ergänzt und nirgends gesichert: vor Änderungen kopieren, nie neu anlegen.
   Fehlen sie auf einem neuen Gerät, den Nutzer danach fragen.
 - Nach Codeänderungen die Tests ausführen (`-t .` nicht weglassen, sonst schlägt ein Import fehl) und mit `bericht --offline`
   gegen die echten Daten prüfen, sofern vorhanden. Auffällige Treffer an den Quellen nachprüfen, bevor du sie als sicher meldest.

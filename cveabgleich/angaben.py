@@ -3,15 +3,18 @@
 Geschrieben wird in dieselben Dateien, die auch von Hand gepflegt werden; Felder, die hier nicht vorkommen, bleiben erhalten.
 """
 import os
+import re
 import shutil
+from collections import namedtuple
 
-from . import cli
+from . import cli, match, stacks
 from . import versions as V
 from .arcane import write_private
 from .images import split_image
 from .sources import SourceError
 
 OWN = "eigene Images"
+_FILLER = {"self", "hosted", "selfhosted", "docker", "compose", "stack", "app", "server", "local", "prod", "test", "dev", "new", "the"}
 UNKNOWN = "kein Produkt in OpenCVE gefunden"
 
 
@@ -27,30 +30,60 @@ def _entries(data):
     return data if isinstance(data, list) else data.get("eintraege", [])
 
 
-def _write(path, data):
+def write(path, data):
     """Der vorige Stand bleibt als .alt liegen: Die Dateien enthalten Handarbeit."""
     if os.path.exists(path):
         shutil.copy2(path, path + ".alt")
     write_private(path, data)
 
 
-def assigned(rule):
-    return bool(rule and (rule.get("produkte") or rule.get("sammel") or rule.get("ignorieren") or rule.get("pruefen")))
+assigned = stacks.usable
+# every: alle Images, loose: die nicht zugeordneten davon
+View = namedtuple("View", "missing manual loose every stacks")
+
+
+def change_rules(mapping, action):
+    rules = _read(mapping, {})
+    action(rules)
+    write(mapping, rules)
+
+
+def stack_words(name):
+    """Aussagekraeftige Teile eines Stack-Namens: 'sentry-self-hosted' -> ['sentry']"""
+    words = [w for w in re.split(r"[^a-z0-9]+", name.lower()) if w]
+    return [w for w in words if len(w) > 2 and w not in _FILLER] or words
+
+
+def main_image(stack):
+    """Vermutlich das Image, um das es im Stack geht: kein Beiwerk, verwandter Name, moeglichst mit Version."""
+    words = [match.norm(w) for w in stack_words(stack["name"])]
+
+    def rank(repo):
+        return (stacks.base(repo) in stacks.SIDE, not any(w in match.norm(repo) for w in words), not stack["images"][repo],
+                not any(match.norm(stacks.base(repo)).startswith(w) for w in words), len(repo), repo)
+    return min(stack["images"], key=rank)
 
 
 def overview(inventory, mapping):
-    """(fehlende Versionen, von Hand eingetragene, nicht zugeordnete Images, alle Images); gleiche Images nur einmal."""
+    """Was fehlt und was es gibt; gleiche Images nur einmal, gleichnamige Stacks mehrerer Server gemeinsam."""
     entries, rules = _entries(_read(inventory, [])), _read(mapping, {})
-    missing, manual, repos = {}, {}, {}
+    missing, manual, repos, groups = {}, {}, {}, {}
     for e in entries:
         repo, tag = split_image(e.get("image", ""))
-        rule = rules.get(repo) or {}
+        rule, role = stacks.rule_of(e, rules)
         where = "%s (%s)" % (e.get("server", "-"), e["stack"]) if e.get("stack") else e.get("server", "-")
-        repos.setdefault(repo, {"repo": repo, "orte": [], "regel": rules.get(repo)})["orte"].append(where)
-        if rule.get("ignorieren") or rule.get("pruefen"):
-            continue
         by_hand = e.get("versionsquelle") == "von Hand"
         known = V.parse(str(e.get("version") or tag or ""), lenient=True) is not None
+        item = repos.setdefault(repo, {"repo": repo, "orte": [], "stacks": set(), "regel": rules.get(repo), "einzeln": False})
+        item["orte"].append(where)
+        item["einzeln"] |= role is None
+        if e.get("stack"):
+            item["stacks"].add(e["stack"])
+            s = groups.setdefault(e["stack"], {"name": e["stack"], "orte": [], "images": {}, "regel": rules.get(stacks.PREFIX + e["stack"])})
+            s["orte"].append(e.get("server", "-"))
+            s["images"][repo] = s["images"].get(repo, True) and known
+        if role == "teil" or rule.get("ignorieren") or rule.get("pruefen"):
+            continue
         if known and not by_hand:
             continue
         group = manual if known else missing
@@ -60,7 +93,8 @@ def overview(inventory, mapping):
         item["orte"].append(where)
         item["zuletzt"] = item["zuletzt"] or e.get("zuletzt")
     every = [repos[r] for r in sorted(repos)]
-    return list(missing.values()), list(manual.values()), [r for r in every if not assigned(r["regel"])], every
+    loose = [r for r in every if r["einzeln"] and not assigned(r["regel"])]
+    return View(list(missing.values()), list(manual.values()), loose, every, [groups[s] for s in sorted(groups)])
 
 
 def set_version(inventory, image, image_id, version):
@@ -77,12 +111,22 @@ def set_version(inventory, image, image_id, version):
     for e in hits:
         e["version"], e["versionsquelle"] = version or None, "von Hand" if version else None
         e.pop("zuletzt", None)
-    _write(inventory, data)
+    write(inventory, data)
 
 
-def set_rule(mapping, repo, action, products=(), name="", known=()):
-    """action: zuordnen, eigen oder ohne. known: in OpenCVE vorhandene Produktnamen."""
+def set_rule(mapping, repo, action, products=(), name="", known=(), stack=None, source=""):
+    """action: zuordnen, eigen, ohne oder einzeln. known: in OpenCVE vorhandene Produktnamen.
+
+    stack: Eintrag aus overview(), dann gilt die Regel fuer den ganzen Stack; source ist das Image mit seiner Version.
+    """
     rules = _read(mapping, {})
+    if stack:
+        repo = stacks.PREFIX + stack["name"]
+        if action == "einzeln":
+            rules.pop(repo, None)
+            return write(mapping, rules)
+        if action == "zuordnen" and source not in stack["images"]:
+            raise SourceError("Bitte das Image auswählen, das die Version des Stacks bestimmt")
     rule = dict(rules.get(repo) or {})
     if action == "zuordnen":
         unknown = [p for p in products if p not in known and p not in (rule.get("produkte") or [])]
@@ -96,9 +140,11 @@ def set_rule(mapping, repo, action, products=(), name="", known=()):
         rule.pop("name", None)
         if name.strip():
             rule["name"] = name.strip()[:80]
+        if stack:
+            rule["version_von"] = source
     elif action in ("eigen", "ohne"):
         rule.update(ignorieren=True, grund=OWN if action == "eigen" else UNKNOWN)
     else:
         raise SourceError("Unbekannte Aktion")
     rules[repo] = rule
-    _write(mapping, rules)
+    write(mapping, rules)

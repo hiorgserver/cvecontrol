@@ -167,3 +167,32 @@ class Upstream(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WholeStack(unittest.TestCase):
+    RULE = {"name": "Suite", "produkte": ["acme/suite"], "version_von": "acme/web"}
+
+    def entry(self, image, version, server="a", stack="s"):
+        return {"server": server, "stack": stack, "image": image, "version": version, "versionsquelle": "Tag"}
+
+    def test_roles(self):
+        rules = {"stack:s": self.RULE, "acme/web": {"produkte": ["acme/suite"], "zaehlt_als": {"*": "1"}, "quelle": "docker.io/x"},
+                 "postgres": {"produkte": ["postgresql/postgresql"]}}
+        inventory = [self.entry("acme/web:2.0.0", "2.0.0"), self.entry("postgres:16.1", "16.1"),
+                     self.entry("postgres:16.1", "16.1", stack="anderer"), self.entry("postgres:16.1", "16.1", server="b")]
+        web, db, other, lost = stacks.assign(inventory, rules)
+        self.assertEqual([e["rolle"] for e in (web, db, other, lost)], ["ganz", "teil", None, "ganz"])
+        self.assertEqual((web["regel"]["zaehlt_als"], web["regel"]["quelle"]), ({"*": "1"}, "docker.io/x"))
+        self.assertEqual(other["regel"], rules["postgres"])
+        self.assertIn("acme/web nicht", lost["regel"]["pruefen"])  # darf nicht still verschwinden
+        rows = cli.grouped(inventory, rules)
+        self.assertEqual(sorted(r["name"] for r in rows), ["Suite", "Suite", "postgres"])
+        self.assertIn("nicht einzeln abgeglichen: postgres", cli.hidden(inventory, rules)[0])
+        # anderes Produkt: die Umrechnung des Images passt nicht mehr
+        other = dict(self.RULE, produkte=["acme/other"])
+        self.assertNotIn("zaehlt_als", stacks.assign(inventory, dict(rules, **{"stack:s": other}))[0]["regel"])
+
+    def test_hidden_or_unfinished_rule(self):
+        inventory = [self.entry("acme/web:2.0.0", "2.0.0"), self.entry("postgres:16.1", "16.1")]
+        self.assertEqual(cli.grouped(inventory, {"stack:s": {"ignorieren": True, "grund": "eigene Images"}}), [])
+        self.assertEqual([e["rolle"] for e in stacks.assign(inventory, {"stack:s": {"name": "x"}})], [None, None])

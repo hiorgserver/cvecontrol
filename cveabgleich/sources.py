@@ -127,7 +127,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS nvd(cpe TEXT PRIMARY KEY, fetched REAL, body TEXT);
         """)
         self.problems = []
-        self._products = None
+        self._products = self._starts = None
 
     def meta(self, k, v=None):
         if v is not None:
@@ -213,6 +213,22 @@ class Store:
             self._products = [(v, p, n, simple(v), simple(p)) for v, p, n in self.db.execute(
                 "SELECT vendor, product, count(*) FROM pc GROUP BY vendor, product")]
         return self._products
+
+    def keep_products(self, rows):
+        """Uebernimmt die Liste aus einer frueheren Verbindung mit demselben Datenstand."""
+        self._products = rows
+
+    def products_like(self, words):
+        """Vorauswahl fuer Vorschlaege: Produktname beginnt aehnlich oder Hersteller heisst so."""
+        if any(len(w) < 3 for w in words):
+            return self.products()
+        if self._starts is None:
+            self._starts = {}
+            for row in self.products():
+                for slot in {row[4][:3], "v:" + row[3]}:
+                    self._starts.setdefault(slot, []).append(row)
+        slots = {w[:3] for w in words} | {"v:" + w for w in words}
+        return list(dict.fromkeys(row for slot in slots for row in self._starts.get(slot, ())))
 
     def kb_records(self, cves):
         cves = sorted(cves)

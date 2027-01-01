@@ -33,16 +33,41 @@ class Statement:
         return UNKNOWN if self.default == "unknown" else NO
 
 
+def _close_open_ranges(st, ranges):
+    """F5 nennt '1.31.0 bis <1.31.11', '1.30.0 bis <1.30.9' und dazu '0.7.44 bis *'.
+
+    Der offene Bereich meint die aelteren Zweige ohne Fix, schliesst woertlich aber auch die reparierten Versionen ein. Deshalb gilt ein
+    Zweig ab seinem Fix als nicht betroffen, und oberhalb des letzten Fix macht diese Quelle keine Aussage.
+    """
+    out = []
+    for r in ranges:
+        fixed = [f for f in ranges if r.hi is None and f.hi is not None and not f.hi_inc and f.lo is not None
+                 and (r.lo is None or f.lo > r.lo)]
+        if fixed:
+            r = r._replace(hi=max(f.hi for f in fixed), hi_inc=False)
+            st.default = st.default or "unknown"
+        for f in fixed:
+            branch = f.hi[0][:-1]
+            top = V.top_of(V.key(branch)) if branch and (f.lo[0] + (0,) * len(branch))[:len(branch)] == branch else None
+            if top and not any(o is not f and o.hi is not None and o.hi > f.hi and (o.lo is None or o.lo < top) for o in ranges
+                               if o.lo is None or o.lo >= f.hi):
+                st.unaffected.append(V.Range(f.hi, True, top, True))
+        out.append(r)
+    return out
+
+
 def from_opencve(record, products):
     st, aliases = Statement(), set()
     for item in (record.get("enrichment") or {}).get("affected") or []:
         if "%s/%s" % (item.get("vendor"), item.get("product")) not in products:
             continue
         aliases.add(norm((item.get("original") or {}).get("product")))
+        affected = []
         for conf in item.get("configurations") or []:
             ranges, ok = V.parse_interval((conf.get("versions") or {}).get("value"))
             st.complete &= ok
-            (st.affected if conf.get("status") == "affected" else st.unaffected).extend(ranges)
+            (affected if conf.get("status") == "affected" else st.unaffected).extend(ranges)
+        st.affected += _close_open_ranges(st, affected)
     return st, aliases - {"", "na"}
 
 
@@ -60,7 +85,7 @@ def from_mitre(record, products, aliases=()):
         versions = item.get("versions") or []
         if not versions:
             st.complete = False
-        used = 0
+        used, affected = 0, []
         for v in versions:
             kind = str(v.get("versionType") or "").lower()
             # 'rpm' steht auch bei normalen Versionen (PostgreSQL); nur echte Paketversionen auslassen
@@ -75,7 +100,8 @@ def from_mitre(record, products, aliases=()):
                 st.complete = False
                 continue
             for status, r in segments:
-                (st.affected if status == "affected" else st.unaffected).append(r)
+                (affected if status == "affected" else st.unaffected).append(r)
+        st.affected += _close_open_ranges(st, affected)
         if default == "affected" and used:
             # Wer nur betroffene Bereiche nennt, meint mit dem Standard nicht "alles andere auch":
             # sonst waere selbst die reparierte Version betroffen. Dann entscheiden die uebrigen Quellen.

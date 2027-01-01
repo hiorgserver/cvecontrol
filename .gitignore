@@ -9,6 +9,7 @@
 !/inventar.beispiel.json
 /produkte.json
 /stacks.json
+/bewertungen.json
 /bericht*
 *.neu
 *.alt

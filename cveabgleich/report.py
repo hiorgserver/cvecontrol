@@ -72,6 +72,8 @@ def as_text(rows, problems, stand, limit=5):
             out += ["  ! " + row["error"], ""]
             continue
         out.append("  %d betroffen, %d unklar, %d geprüft" % (len(row["hit"]), len(row["unclear"]), row["total"]))
+        if row.get("ignored"):
+            out.append("  %d als nicht relevant bewertet" % len(row["ignored"]))
         if row.get("warning"):
             out.append("  ! " + row["warning"])
         for way in row.get("ways", []):
@@ -116,7 +118,9 @@ def as_dict(rows, problems, stand):
         return d
 
     plain = lambda r: {
-        "stack": r.get("stack"), "empfehlung": r.get("ways", []),
+        "stack": r.get("stack"), "image": r.get("repo"), "images": r.get("images") or [], "dienste": r.get("dienste") or [],
+        "stack_version": r.get("stack_version"), "anwendung": r.get("anwendung"), "herkunft": r.get("herkunft"),
+        "nicht_relevant": [dict(cve(c, r), begruendung=why) for c, why in r.get("ignored") or []], "empfehlung": r.get("ways", []),
         "name": r["name"], "server": r["server"], "version": r["version"], "stufe": LEVELS[grade(r)],
         "fehler": r.get("error"), "hinweise": r.get("notes", []), "geprueft": r["total"],
         "upgrades": {k: {"version": V.show(t["version"]), "behebt": sorted(t["fixed"]),
@@ -142,13 +146,15 @@ td:first-child{white-space:nowrap}.hot{color:#c62828;font-weight:600}
 def as_html(rows, problems, stand):
     e = lambda s: html.escape(str(s))
 
-    def table(cves, row, unclear):
-        head = "<tr><th>CVE</th><th>CVSS</th><th>EPSS</th><th>%s</th></tr>" % ("Grund" if unclear else "Titel")
+    def table(cves, row, unclear, why=None):
+        head = "<tr><th>CVE</th><th>CVSS</th><th>EPSS</th><th>%s</th></tr>" % ("Grund" if unclear else "Begründung" if why else "Titel")
         body = []
         for c in cves:
             text = e(c.title)
             if unclear:
                 text = e(c.reason(row["key"], row["exact"])) + "<br><span class=dim>" + text + "</span>"
+            if why:
+                text = e(why[c.id]) + "<br><span class=dim>" + text + "</span>"
             body.append("<tr><td><a href='https://app.opencve.io/cve/%s'>%s</a>%s</td><td>%s</td><td>%.1f %%</td><td>%s</td></tr>" % (
                 e(c.id), e(c.id), " <span class=hot>ausgenutzt</span>" if c.exploited else "",
                 "?" if c.cvss[0] is None else c.cvss[0], 100 * c.epss, text))
@@ -167,6 +173,9 @@ def as_html(rows, problems, stand):
             out += "<details><summary>%d betroffen</summary>%s</details>" % (len(row["hit"]), table(row["hit"], row, False))
         if row["unclear"]:
             out += "<details><summary>%d unklar</summary>%s</details>" % (len(row["unclear"]), table(row["unclear"], row, True))
+        if row.get("ignored"):
+            out += "<details><summary>%d als nicht relevant bewertet</summary>%s</details>" % (
+                len(row["ignored"]), table([c for c, _ in row["ignored"]], row, False, dict((c.id, why) for c, why in row["ignored"])))
         return out
 
     def part(p):
@@ -190,9 +199,10 @@ def as_html(rows, problems, stand):
             continue
         parts.append(ways(row))
         if row.get("parts"):
-            parts.append("<details><summary>%d Bestandteile, %d betroffene Lücken</summary><div class=wrap><table>"
+            parts.append("<details><summary>%d Bestandteile, %d betroffene Lücken%s</summary><div class=wrap><table>"
                          "<tr><th>Container</th><th>Version</th><th>Stand</th></tr>%s</table></div></details>" % (
-                             len(row["parts"]), len(row["hit"]), "".join(map(part, row["parts"]))))
+                             len(row["parts"]), len(row["hit"]), ", %d als nicht relevant bewertet" % len(row["ignored"])
+                             if row.get("ignored") else "", "".join(map(part, row["parts"]))))
         else:
             parts.append(details(row))
             if row.get("notes"):
@@ -202,4 +212,4 @@ def as_html(rows, problems, stand):
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>"
             "<title>Upgrade-Rangliste</title><style>%s</style><h1>Upgrade-Rangliste</h1>%s"
             "<p class=dim>Stand der OpenCVE-Daten: %s. Ob eine Lücke im konkreten Einsatz ausnutzbar ist, "
-            "wird hier noch nicht bewertet.</p>%s<h2>Hinweise</h2>%s</html>" % (CSS, BAR, e(stand), "".join(parts), notes))
+            "berücksichtigt der Bericht nur, soweit sie als nicht relevant bewertet wurde.</p>%s<h2>Hinweise</h2>%s</html>" % (CSS, BAR, e(stand), "".join(parts), notes))

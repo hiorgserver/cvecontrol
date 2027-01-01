@@ -68,8 +68,30 @@ nacheinander. Unter „Angaben“ trägst du nach, was das Programm nicht selbst
 - **Versionen**, die ein Image nicht nennt. Die Angabe gilt für alle Container mit genau diesem Image. Ändert es sich, erscheint
   der Eintrag wieder, mit der letzten Version als Erinnerung.
 - **Zuordnungen** neuer Images zu OpenCVE-Produkten, mit Vorschlägen und Suche, oder das Ausblenden von Images.
+- **Ganze Stacks** statt einzelner Images, wenn du sie ohnehin nur als Ganzes aktualisierst (siehe [Stacks](#stacks)).
 
-Gespeichert wird in `inventar-arcane.json` und `produkte.json`, der vorige Stand bleibt jeweils als `.alt` liegen. Während einer
+Viele Zuordnungen auf einmal erledigt eine KI deiner Wahl, auf einem von zwei Wegen unter „Angaben“:
+
+- **Link:** für KIs, die selbst HTTP-Anfragen senden können, auch POST, z. B. Claude Code. Sie holt sich darüber die Anleitung und die
+  Liste, sucht in den Produkten und legt Vorschläge ab. Der Link gilt eine Stunde oder bis du ihn sperrst, ein neuer ersetzt den alten.
+- **Datei:** herunterladen, der KI mit der Bitte „Bearbeite die Datei nach der Anleitung darin“ geben und das Ergebnis hochladen.
+
+Das Programm prüft, ob es die Produkte in OpenCVE gibt, und zeigt alle Änderungen zum Abwählen, bevor es speichert. Ob ein Produkt
+inhaltlich passt, musst du selbst ansehen. Die KI erfährt die Namen von Stacks und Images, auch von eigenen, aber keine Server und keine
+Versionen. Nicht übernommene Vorschläge gehen bei einem Neustart verloren.
+
+Unter „Lücken bewerten“ kann eine KI prüfen, ob Lücken in Abhängigkeiten überhaupt ausnutzbar sind, etwa in ClickHouse oder nginx
+innerhalb von Sentry. Dafür gibt es einen eigenen Link. Die KI holt sich darüber die offenen Lücken mit Einzelheiten, recherchiert beim
+Hersteller und schlägt mit Begründung vor, was du ignorieren kannst. Du prüfst und speicherst, aktiv ausgenutzte Lücken sind dabei nicht
+vorausgewählt.
+
+- Ignorierte Lücken zählen im Bericht nicht mit, stehen dort aber weiter mit ihrer Begründung.
+- Eine Bewertung gilt nur für diese Komponente in diesem Stack, und nur bis sich die Version der Komponente oder der Anwendung ändert.
+  Danach zählt die Lücke wieder, und der Bericht weist darauf hin.
+- Die KI kennt deine Konfiguration nicht und kann sich irren. Die Entscheidung bleibt bei dir.
+- Dieser Link zeigt auch Versionen und offene Lücken, aber keine Server. Gib ihn nur einer KI, der du das anvertraust.
+
+Gespeichert wird in `inventar-arcane.json`, `produkte.json` und `bewertungen.json`, der vorige Stand bleibt jeweils als `.alt` liegen. Während einer
 Aktualisierung ist das Speichern gesperrt. Seltene Felder wie `zaehlt_als` oder `behoben` pflegst du weiter in der Datei.
 
 ## Zentral als Docker-Stack
@@ -78,9 +100,13 @@ So liegen Zuordnung, Inventar und Bericht nur an einer Stelle. Der Webserver hat
 [compose.yml](compose.yml) gibt deshalb keinen Port frei und setzt in Traefik eine Anmelde-Middleware davor, Vorgabe ist
 `authentik@docker`.
 
+Einzige Ausnahme von der Anmeldung ist der Router `cvecontrol-ki` für `/ki/`, den Link für die KI. Ohne gültiges Token antwortet er
+nur mit „Nicht gefunden“. Das Token steht in der Adresse und damit auch im Zugriffsprotokoll von Traefik, falls eines geführt wird.
+Brauchst du den Link nicht, lösche die beiden Labels.
+
 1. `compose.yml` auf den Server legen und daneben `.env` anlegen (siehe unten). Nötig ist `CVECONTROL_HOST`, bei Bedarf
    `AUTH_MIDDLEWARE` und `TRAEFIK_NETZ`. Einstiegspunkt und TLS legt die Compose-Datei nicht fest, es gelten die Vorgaben von
-   Traefik; sonst die Labels `entrypoints` und `tls` ergänzen.
+   Traefik; sonst die Labels `entrypoints` und `tls` bei beiden Routern ergänzen.
    Prüfe nach dem Start in einem privaten Fenster, ob die Anmeldung wirklich erscheint.
 2. Starten:
 
@@ -115,7 +141,7 @@ Aktualisieren auf das neueste Image:
 docker compose pull && docker compose up -d
 ```
 
-Im Volume `daten` liegen auch die von Hand gepflegten Dateien `produkte.json` und `inventar-arcane.json`. Nimm es in die
+Im Volume `daten` liegen auch die von Hand gepflegten Dateien `produkte.json`, `inventar-arcane.json` und `bewertungen.json`. Nimm es in die
 Datensicherung auf.
 
 ## Arcane einrichten
@@ -183,6 +209,7 @@ vor dem Befehl. Felder:
 - `zaehlt_als`: rechnet die Image-Version in die Zählung des Produkts um, z. B. `{"7.6": "3.6"}` für Confluent Kafka.
   Es gilt der längste passende Anfang, `"*"` für alle übrigen. Fehlt die Umrechnung, erscheint das Image unter „Prüfen“.
 - `vorbehalt`: Begründung, warum ein Treffer beim Image nicht sicher zutrifft, z. B. bei Abspaltungen; Treffer gelten als „unklar“
+- `stack:NAME` als Schlüssel statt eines Images: Regel für den ganzen Stack. `version_von` nennt dann das Image, dessen Version gilt.
 - `behoben`: CVEs, die das Image selbst behebt, mit der ersten reparierten Image-Version: `{"CVE-2026-1": "7.6.2"}`.
   Nur mit Beleg eintragen, etwa aus den Release Notes: Diese CVEs erscheinen danach nicht mehr.
 
@@ -196,6 +223,11 @@ Container desselben Compose-Projekts gehören zu einem Stack (aus Arcane, von Ha
 - **vorlage**: Der Hersteller veröffentlicht ein Compose-Beispiel, z. B. Zammad oder Cal.com. Datenbank und Cache
   bleiben eigene Einträge, mit dem Hinweis, welche Version die aktuelle Vorlage nutzt.
 - **ohne Regel**: Jeder Container ist ein eigener Eintrag.
+
+Unabhängig davon kannst du im Web einen ganzen Stack einem Produkt zuordnen, z. B. Sentry. Er steht dann als ein Eintrag im
+Bericht, und nur die Anwendung selbst wird abgeglichen. **Lücken in den übrigen Containern, etwa der Datenbank, fehlen dann, auch
+aktiv ausgenutzte.** Welche das betrifft, steht am Ende des Berichts. Die Zuordnung gilt für gleichnamige Stacks auf allen Servern.
+Sollen die Lücken sichtbar bleiben, ordne die Images einzeln zu: Bei „komplett“ steht der Stack trotzdem als ein Eintrag da.
 
 Zu einzelnen Containern steht dabei, ob es genügt, das Image neu zu ziehen (beweglicher Tag wie `postgres:16`), oder ob
 der Tag im Compose geändert werden muss (`postgres:16.3`).
@@ -235,6 +267,7 @@ Im Modus `exclude` (Vorgabe) aktualisiert Arcane alle Container, auch einzelne B
 Diese Dateien liegen nicht im Repo und müssen auf einem geschützten Weg mitgenommen werden:
 
 - `produkte.json` und, falls vorhanden, die eigene `stacks.json`
+- `bewertungen.json`, falls du Lücken bewertet hast
 - `inventar-arcane.json`: enthält von Hand eingetragene Versionen, die ein neuer Abruf sonst nicht kennt.
   Ein von Hand gepflegtes `inventar.json` ebenso.
 - `.env`: besser auf dem neuen Gerät neu anlegen, mit eigenem Arcane-Schlüssel, danach `chmod 600 .env`
@@ -261,7 +294,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 
 ## Grenzen
 
-- Ob eine Lücke im konkreten Einsatz ausnutzbar ist, wird noch nicht bewertet.
+- Ob eine Lücke im konkreten Einsatz ausnutzbar ist, berücksichtigt der Bericht nur, soweit du sie bewertet hast.
 - „nach 1.4“ heißt: Die Quelle nennt nur die letzte betroffene Version, nicht die behobene.
 - Zielversionen stammen aus den CVE-Daten. Ob dazu ein Image existiert, prüfen nur die Tag-Empfehlungen.
   Bei Nextcloud nennen die Daten zum Beispiel auch vierstellige Versionen, die es nur in der Enterprise-Ausgabe gibt.
@@ -274,8 +307,11 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 - Kafka von Confluent wird nur ohne Patch-Version abgeglichen, Silo mit dem letzten MinIO-Release vor der
   Abspaltung. Treffer sind dort immer „unklar“. Bei Redis Stack fehlen die Lücken der mitgelieferten Module.
 - Mit Vorsicht zu lesen: Redis 7.4 (vermutlich zu viele Treffer) und Hermes Agent (Hersteller mischt zwei Versionszählungen).
-- ClickHouse 26.8.36.3 wird für CVE-2026-111497 als betroffen gemeldet, ist aber vermutlich repariert: ClickHouse nennt die
-  Version als Fix für CVE-2026-116366, laut Wiz derselbe Brotli-Decoder. Vom Hersteller nicht bestätigt.
+- ClickHouse 26.8.36.3 wird für CVE-2026-111497 als betroffen gemeldet, enthält den Fix laut Quellcode aber: Der mitgelieferte
+  Brotli-Decoder ist gleich dem aus Brotli 1.2.1.
+- nginx: F5 nennt neben den reparierten Zweigen einen Bereich ohne Ende (`0.7.44 bis *`). Das Programm liest ihn als „ältere Zweige ohne
+  Fix“: Ab dem Fix gilt ein Zweig als repariert, für neuere Zweige macht F5 dann keine Aussage. Maßgeblich ist
+  https://nginx.org/en/security_advisories.html.
 - Laufende CI-Jobs landen als Container ohne Stack im Inventar.
 - NVD drosselt Anfragen. Ein kostenloser Schlüssel in `NVD_API_KEY` beschleunigt den Lauf.
 
@@ -294,6 +330,9 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | `web.py` | Webserver: Seiten, startet die Befehle als eigene Prozesse |
 | `logo.svg` | Zeichen für Favicon und Kopf der Webseite; mit Schriftzug in `logo/` |
 | `angaben.py` | Fehlende Versionen und Zuordnungen finden und speichern |
+| `austausch.py` | Zuordnungen als Datei für eine KI ausgeben, geprüft wieder einlesen |
+| `ki.py` | Kurzlebige Links für eine KI: Anleitungen, Listen, Suche, Vorschläge |
+| `bewertung.py` | Als nicht relevant bewertete Lücken prüfen, speichern und anwenden |
 
 Grundsätze:
 
@@ -328,9 +367,8 @@ Nächste Schritte:
 1. Bei PostgreSQL die Debian-Basis des laufenden Containers in der Tag-Empfehlung beachten.
 2. CI-Container erkennen und mit Hinweis auslassen.
 3. Berichtsdateien gleich nur für den eigenen Benutzer lesbar schreiben, wie `arcane.write_private`. Unter Windows wirkt das nicht.
-4. Bewerten, ob eine Lücke im Einsatz relevant ist: von außen erreichbar, betroffene Funktion genutzt?
-5. Compose-Vorschläge je Stack ausgeben.
-6. Im Web einzelne CVEs als geprüft markieren, mit Begründung und nur für die aktuelle Version.
+4. Compose-Vorschläge je Stack ausgeben.
+5. Lücken im Web auch ohne KI als nicht relevant markieren.
 
 ## Lizenz
 

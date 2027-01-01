@@ -24,6 +24,56 @@ SIDE = {"postgres", "redis", "valkey", "mariadb", "mysql", "mongo", "memcached",
 _VAR = re.compile(r"\$\{(\w+)(?::?[-?]([^}]*))?\}|\$(\w+)")
 
 
+# Schluessel in produkte.json fuer ganze Stacks; ein Image-Name enthaelt nie einen Doppelpunkt
+PREFIX = "stack:"
+
+
+def usable(rule):
+    return bool(rule and (rule.get("produkte") or rule.get("sammel") or rule.get("ignorieren") or rule.get("pruefen")))
+
+
+def rule_of(entry, mapping):
+    """(Regel, Rolle). Rolle "ganz": steht fuer den ganzen Stack, "teil": davon abgedeckt, None: einzeln zugeordnet."""
+    repo = split_image(entry.get("image", ""))[0]
+    own, whole = mapping.get(repo) or {}, mapping.get(PREFIX + (entry.get("stack") or ""))
+    if not entry.get("stack") or not usable(whole):
+        return own, None
+    if whole.get("ignorieren") or whole.get("pruefen"):
+        return whole, "ganz"
+    if repo != whole.get("version_von"):
+        return {}, "teil"
+    # Was nur fuer das Image gilt, bleibt gueltig, solange es um dasselbe Produkt geht
+    same = set(own.get("produkte") or []) == set(whole.get("produkte") or [])
+    fields = ("quelle", "zaehlt_als", "vorbehalt", "behoben") if same else ("quelle",)
+    return {**{f: own[f] for f in fields if f in own}, **whole}, "ganz"
+
+
+def assign(inventory, mapping):
+    """Ergaenzt jeden Eintrag um Regel und Rolle. Fehlt in einem Stack das Image mit der Version, faellt das auf."""
+    out, led = [], set()
+    for e in inventory:
+        rule, role = rule_of(e, mapping)
+        out.append(dict(e, regel=rule, rolle=role))
+        if role == "ganz":
+            led.add((e.get("server"), e["stack"]))
+    for e in out:
+        place = (e.get("server"), e.get("stack"))
+        if e["rolle"] == "teil" and place not in led:
+            led.add(place)
+            whole = mapping[PREFIX + e["stack"]]
+            e.update(rolle="ganz", regel={"name": whole.get("name") or e["stack"], "pruefen":
+                     "Im Stack %s läuft das Image %s nicht, das die Version bestimmt. Bitte die Zuordnung des Stacks anpassen"
+                     % (e["stack"], whole.get("version_von") or "(ohne Angabe)")})
+    return out
+
+
+def app_version(entries, rule):
+    """Version der Anwendung eines Stacks, None wenn keine Regel sie nennt. entries: aus assign()"""
+    found = [str(e["version"]) for e in entries if e.get("version") and V.parse(str(e["version"]), True) and (
+        e["rolle"] == "ganz" or any(fnmatch(split_image(e.get("image", ""))[0], p) for p in (rule or {}).get("eigene", ())))]
+    return max(found, key=lambda v: (V.parse(v, True), v), default=None)
+
+
 def base(repo):
     return repo.rsplit("/", 1)[-1]
 
@@ -222,19 +272,20 @@ def arc_status(row):
 
 def bundle(rule, state, rows, mapping):
     """Fasst einen komplett vom Hersteller gepflegten Stack zu einer Zeile zusammen."""
-    own = [r for r in rows if any(fnmatch(r["repo"], p) for p in rule["eigene"]) and r["key"]]
+    own = [r for r in rows if (r.get("rolle") or any(fnmatch(r["repo"], p) for p in rule["eigene"])) and r["key"]]
     now = max((r["key"] for r in own), default=None)
     out = {"name": rule["name"], "server": rows[0]["server"], "stack": rows[0].get("stack"), "parts": rows,
            "version": V.show(now) if now else "", "key": now, "exact": True, "notes": [], "targets": {}, "ways": [],
            "hit": [c for r in rows for c in r["hit"]], "unclear": [c for r in rows for c in r["unclear"]],
-           "total": sum(r["total"] for r in rows), "release": state, "fixed": set(), "coming": set()}
+           "ignored": [i for r in rows for i in r.get("ignored") or []], "total": sum(r["total"] for r in rows), "release": state, "fixed": set(), "coming": set()}
     if not state:
         out["ways"] = ["Nur als ganzen Stack aktualisieren; was der Hersteller aktuell ausliefert, ist unbekannt"]
         return out
     for r in rows:
         if r.get("error"):
             continue
-        tag = shipped(rule, state["dienste"], r, mapping, state["version"])
+        tag = state["version"] if r.get("rolle") and state["version"] else \
+            shipped(rule, state["dienste"], r, mapping, state["version"])
         fixed, r["ships"] = effect(r, tag)
         target = None if r.get("umgerechnet") else (r["targets"].get("zweig") or {}).get("version")
         if (tag is not None and target and not V.show(target).startswith("nach ") and moving(tag, r["version"])

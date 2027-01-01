@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import match
+from . import match, stacks
 from . import versions as V
 from .images import split_image
 from .sources import NET_ERRORS, SourceError, retry
@@ -276,10 +276,10 @@ def find_versions(entries, rules, log=print, registry=None):
     for e in entries:
         digests = e.pop("pruefsummen", None)
         repo, tag = split_image(e["image"])
-        rule = rules.get(repo) or {}
+        rule, role = stacks.rule_of(e, rules)
         place = locate(e["image"], rule)
         vague = e["version"] is None or (e.get("versionsquelle") == "Tag" and V.precision(e["version"]) < 3)
-        if digests and place and vague and not rule.get("ignorieren") and not rule.get("pruefen"):
+        if digests and place and vague and role != "teil" and not rule.get("ignorieren") and not rule.get("pruefen"):
             jobs.setdefault((place, tag, tuple(sorted(digests))), []).append(e)
     if jobs:
         log("Suche Versionen von %d Images in den Registries ..." % len(jobs))

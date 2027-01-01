@@ -230,6 +230,39 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(store.cves_for(["acme/app"]), {"CVE-2026-3"})
             store.db.close()
 
+    def test_open_range_beside_fixed_branches(self):
+        open_range, newer, older = aff("0.7.44", lessThan="*"), aff("1.31.0", lessThan="1.31.11"), aff("1.30.0", lessThan="1.30.9")
+        st = match.from_mitre(cna(newer, older, open_range, defaultStatus="unknown"), {"acme/app"})
+        got = {v: st.verdict(P(v)) for v in ("1.31.10", "1.31.11", "1.31.12", "1.30.8", "1.30.9", "1.29.4", "1.0", "1.32.0", "0.7")}
+        self.assertEqual(got, {"1.31.10": match.YES, "1.31.11": match.NO, "1.31.12": match.NO, "1.30.8": match.YES, "1.30.9": match.NO,
+                               "1.29.4": match.YES, "1.0": match.YES, "1.32.0": match.UNKNOWN, "0.7": match.UNKNOWN})
+        # spaeter im selben Zweig erneut betroffen: dann keine Entwarnung fuer den ganzen Zweig
+        again = match.from_mitre(cna(newer, aff("1.31.15", lessThan="1.31.17"), open_range), {"acme/app"})
+        self.assertEqual([again.verdict(P(v)) for v in ("1.31.16", "1.31.17")], [match.YES, match.NO])
+        # ohne reparierten Zweig bleibt alles ab der Untergrenze betroffen
+        self.assertEqual(match.from_mitre(cna(open_range), {"acme/app"}).verdict(P("9.0")), match.YES)
+
+    def test_rated_as_irrelevant(self):
+        cves = [cand(kb("CVE-2026-1"), cna(aff("1.0", lessThan="1.5"))), cand(kb("CVE-2026-2"), cna(aff("1.0", lessThan="1.3")))]
+        rating = {"stack": "s", "image": "x/app", "version": "1.2.0", "stack_version": None, "cve": "CVE-2026-1", "begruendung": "<Grund>"}
+
+        def run(**change):
+            store = mock.Mock(problems=[])
+            inv = [{"image": "x/app:1.2.0", "server": "a", "stack": "s"}]
+            with mock.patch.object(cli, "candidates", return_value=cves), mock.patch.object(cli.tags, "advise"):
+                row = cli.evaluate(store, inv, {"x/app": {"produkte": ["acme/app"]}}, True, lambda *_: None,
+                                   ratings=[dict(rating, **change)])[0]
+            return row, store.problems
+        row, problems = run()
+        self.assertEqual(([c.id for c in row["hit"]], [c.id for c, _ in row["ignored"]], row["total"]), (["CVE-2026-2"], ["CVE-2026-1"], 2))
+        self.assertEqual((V.show(row["targets"]["zweig"]["version"]), problems), ("1.3", []))
+        self.assertIn("&lt;Grund&gt;", report.as_html([row], [], "x"))
+        self.assertEqual(report.as_dict([row], [], "x")["eintraege"][0]["nicht_relevant"][0]["begruendung"], "<Grund>")
+        # anderer Stand oder anderer Stack: zaehlt wieder, beim anderen Stand mit Hinweis
+        for change, noted in (({"version": "1.1.0"}, 1), ({"stack_version": "26.1"}, 1), ({"stack": "anderer"}, 0)):
+            row, problems = run(**change)
+            self.assertEqual((len(row["hit"]), row["ignored"], len(problems)), (2, [], noted))
+
     def test_image_counts_differently(self):
         cves = [cand(kb("CVE-2026-1"), cna(aff("3.0", lessThan="3.8"))), cand(kb("CVE-2026-2"), cna(aff("3.0", lessThan="3.6.9"))),
                 cand(kb("CVE-2026-3"), cna(aff("0", lessThan="3.0"))), cand(kb("CVE-2026-4"), cna(aff("3.0", lessThan="9")))]
