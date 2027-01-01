@@ -4,8 +4,10 @@ Ohne eigene Anmeldung, gedacht fuer den Betrieb hinter einem Reverse-Proxy mit A
 Die Schritte laufen als eigene Prozesse ueber die normalen Befehle: Ein Fehler darin reisst den Server nicht mit,
 und der Speicher ist danach wieder frei.
 """
+import base64
 import email
 import email.policy
+import hashlib
 import html
 import json
 import os
@@ -30,6 +32,30 @@ LOG = "lauf.log"
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.svg")
 ICON = "<link rel=icon type='image/svg+xml' href='/logo.svg'>"
 BRAND = "<a href='/' style='float:left;margin-right:.6rem'><img src='/logo.svg' width=36 height=36 alt='Zum Bericht' style='display:block'></a>"
+STYLE = """
+.done{border:2px solid #2e7d32;border-radius:8px;padding:.8rem 1rem;margin:1rem 0}.done.part{border-color:#c62828}
+.done>b{font-size:1.2rem}.next{display:inline-block;margin:.6rem .6rem 0 0;padding:.5rem 1rem;border:1px solid #2e7d32;border-radius:6px;
+text-decoration:none;color:inherit}.next.main{background:#2e7d32;color:#fff;font-weight:600}"""
+# Das einzige Skript der Seite; die Content-Security-Policy erlaubt per Pruefsumme nur genau diesen Text.
+# Ohne https gibt es navigator.clipboard nicht, dann hilft execCommand. Direkt nach dem Erzeugen versucht es die Seite von selbst,
+# das lassen aber nicht alle Browser ohne Klick zu.
+SCRIPT = """
+const knopf = document.getElementById('kopieren'), auftrag = document.getElementById('auftrag'), text = knopf.textContent;
+const fertig = () => { knopf.textContent = '\u2713 In die Zwischenablage kopiert'; setTimeout(() => knopf.textContent = text, 4000); };
+knopf.hidden = false;
+knopf.onclick = async () => {
+  try { await navigator.clipboard.writeText(auftrag.textContent); fertig(); }
+  catch (fehler) {
+    getSelection().selectAllChildren(auftrag);
+    if (document.execCommand('copy')) fertig(); else knopf.textContent = 'Markiert, bitte mit Strg+C oder Cmd+C kopieren';
+  }
+};
+if (new URLSearchParams(location.search).has('neu')) {
+  history.replaceState(null, '', location.pathname);
+  if (navigator.clipboard) navigator.clipboard.writeText(auftrag.textContent).then(fertig, () => {});
+}
+"""
+SCRIPT_HASH = "sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode("utf-8")).digest()).decode("ascii")
 MAX_BODY, MAX_UPLOAD = 10000, 2000000
 STEP_LIMIT = 2 * 3600  # haengt ein Abruf, darf er die naechste Aktualisierung nicht fuer immer sperren
 STEPS = (("Software und Versionen aus Arcane lesen", ["arcane"]),
@@ -156,8 +182,8 @@ def inventory_hint(files):
 
 def page(title, body, refresh=False):
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>%s"
-            "%s<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}\nform{margin:.5rem 0}ul:has(input){list-style:none;padding:0}</style>%s<h1>%s</h1>%s</html>" % (
-                "<meta http-equiv=refresh content=3>" if refresh else "", ICON, title, report.CSS, BRAND, title, body))
+            "%s<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}\nform{margin:.5rem 0}ul:has(input){list-style:none;padding:0}%s</style>%s<h1>%s</h1>%s</html>" % (
+                "<meta http-equiv=refresh content=3>" if refresh else "", ICON, title, report.CSS, STYLE, BRAND, title, body))
 
 
 def report_page(job, files):
@@ -174,17 +200,49 @@ def report_page(job, files):
     return text
 
 
+def count_open(files):
+    view = angaben.overview(files.inventar(), files.produkte)
+    return len(view.missing) + len(view.loose)
+
+
 def open_items(files):
     try:
-        view = angaben.overview(files.inventar(), files.produkte)
+        count = count_open(files)
     except SourceError:
         return "Angaben nicht lesbar"
-    count = len(view.missing) + len(view.loose)
     return "%d offene Angaben" % count if count else "Angaben"
 
 
+def finished(job, files):
+    """Nach einem Lauf: Ergebnis und naechster Schritt, auffaellig ganz oben."""
+    if "fehlgeschlagen" not in job.states:
+        head, note = "✓ Fertig, der neue Bericht ist da" if job.states[-1] == "fertig" else "Fertig, aber ohne neuen Bericht", ""
+    elif job.states[-1] == "fertig":
+        head, note = "Fertig, aber nicht alles hat geklappt", "Der neue Bericht beruht teils auf älteren Daten. Ursache siehe Protokoll."
+    else:
+        head, note = "Fehlgeschlagen", "Es wurde kein neuer Bericht erstellt. Ursache siehe Protokoll."
+    links = []
+    if job.states[-1] == "fertig":
+        try:
+            count = count_open(files)
+        except SourceError:
+            count = 0
+        links = [("/angaben", "Weiter: %d offene Angaben ergänzen" % count) if count else ("/bewertungen", "Weiter: Lücken bewerten"),
+                 ("/", "Bericht ansehen")]
+    return "<div class='done%s' role=status><b>%s</b>%s<div>%s</div></div>" % (
+        "" if job.states[-1] == "fertig" and not note else " part", head, "<div class=hot>%s</div>" % note if note else "",
+        "".join("<a class='next%s' href='%s'>%s</a>" % ("" if i else " main", target, text) for i, (target, text) in enumerate(links)))
+
+
+def status_title(job):
+    """Steht auch im Browser-Tab, dort sieht man das Ende, ohne hinzuschalten."""
+    if job.running:
+        return "Aktualisierung läuft …"
+    return "Aktualisierung fertig" if job.ended and job.states[-1] == "fertig" else "Aktualisierung"
+
+
 def status_body(job, files):
-    out = [inventory_hint(files)]
+    out = [finished(job, files) if job.ended and not job.running else "", inventory_hint(files)]
     if not os.path.exists(files.produkte):
         out.append("<p class=hot>Die Produktzuordnung %s fehlt. Ohne sie wird kein Image abgeglichen.</p>" % e(files.produkte))
     if job.started:
@@ -193,14 +251,10 @@ def status_body(job, files):
         seconds = int((job.ended or time.time()) - job.started)
         out.append("<p class=dim>Gestartet %s, %s %d:%02d Minuten.</p>" % (
             _clock(job.started), "Dauer" if job.ended else "läuft seit", *divmod(seconds, 60)))
-        if job.ended and "fehlgeschlagen" in job.states:
-            if job.states[-1] == "fertig":
-                out.append("<p class=hot>Der neue Bericht beruht teils auf älteren Daten. Ursache siehe Protokoll.</p>")
-            else:
-                out.append("<p class=hot>Es wurde kein neuer Bericht erstellt. Ursache siehe Protokoll.</p>")
     if not job.running:
-        out.append("<form method=post action='/aktualisieren'><button>Jetzt aktualisieren</button></form>"
-                   "<p class=dim>Dauert meist einige Minuten, beim ersten Mal länger. Du kannst die Seite währenddessen schließen.</p>")
+        out.append("<form method=post action='/aktualisieren'><button>%s aktualisieren</button></form>"
+                   "<p class=dim>Dauert meist einige Minuten, beim ersten Mal länger. Du kannst die Seite währenddessen schließen.</p>"
+                   % ("Erneut" if job.ended else "Jetzt"))
     try:
         with open(LOG, encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
@@ -252,10 +306,11 @@ def link_form(access, base, target, purpose, task, what, who):
                    "übernehmen</a></div>" % (waiting, target))
     hidden = "<input type=hidden name=zweck value=%s>" % purpose
     if token:
-        out.append("<p>Gib der KI diesen Auftrag:</p><pre>%s Die Anleitung dazu rufst du hier ab: %s/ki/%s</pre><p class=dim>Gültig bis %s Uhr. Ist die KI fertig, lade diese Seite neu: Hier erscheinen dann ihre Vorschläge.</p>"
+        out.append("<p>Gib der KI diesen Auftrag:</p><pre id=auftrag>%s Die Anleitung dazu rufst du hier ab: %s/ki/%s</pre>"
+                   "<p><button type=button id=kopieren hidden>Auftrag kopieren</button></p><p class=dim>Gültig bis %s Uhr. Ist die KI fertig, lade diese Seite neu: Hier erscheinen dann ihre Vorschläge.</p>"
                    "<form method=post action='/ki'>%s<button name=aktion value=neu>Neuen Link erzeugen</button> "
-                   "<button name=aktion value=ende>Link sperren</button></form>" % (
-                       e(task), e(base), e(token), time.strftime("%H:%M", time.localtime(access.ends)), hidden))
+                   "<button name=aktion value=ende>Link sperren</button></form><script>%s</script>" % (
+                       e(task), e(base), e(token), time.strftime("%H:%M", time.localtime(access.ends)), hidden, SCRIPT))
     else:
         out.append("<p>Erzeuge einen Link und gib ihn einer KI, die selbst HTTP-Anfragen senden kann, z. B. Claude Code. %s "
                    "Gespeichert wird erst nach deiner Prüfung.</p><form method=post action='/ki'>%s<button name=aktion value=neu>"
@@ -290,6 +345,10 @@ def inputs_page(job, files, saved, access, base):
         out.append("<p>Es fehlen keine Angaben.</p>")
     link = lambda r: "<a href='/zuordnung?image=%s'>%s</a>" % (quote(r["repo"], safe=""), e(r["repo"]))
     stack_link = lambda s, text: "<a href='/stack?name=%s'>%s</a>" % (quote(s["name"], safe=""), e(text))
+    # Ueber der evtl. langen Liste, solange etwas zuzuordnen ist oder ein Auftrag laeuft, sonst weiter unten
+    first = bool(loose or access.active() or access.count())
+    if every and first:
+        out.append(exchange_form(loose, access, base))
     if loose:
         out.append("<h2>Nicht zugeordnete Images</h2><p class=dim>Aktualisierst du einen Stack nur als Ganzes, ordne ihn statt "
                    "seiner Images zu.</p>")
@@ -306,14 +365,14 @@ def inputs_page(job, files, saved, access, base):
         if rest:
             out.append("<div class=app><b>ohne Stack</b><ul>%s</ul></div>" % "".join(
                 "<li>%s %s</li>" % (link(r), places(r["orte"])) for r in rest))
-    if every:
-        out.append(exchange_form(loose, access, base))
     if missing:
         out.append("<h2>Fehlende Versionen</h2><p class=dim>Möglichst vollständig angeben. Die Angabe gilt, bis sich das Image "
                    "ändert.</p>" + "".join(version_form(i, "Speichern") for i in missing))
     if manual:
         out.append("<h2>Von Hand eingetragene Versionen</h2><p class=dim>Leer speichern entfernt die Angabe.</p>"
                    + "".join(version_form(i, "Ändern") for i in manual))
+    if every and not first:
+        out.append(exchange_form(loose, access, base))
     if every:
         out.append("<h2>Alle Zuordnungen</h2>")
         if view.stacks:
@@ -412,6 +471,7 @@ def preview_page(changes, problems, from_link=False):
         raw = json.dumps({"art": c["art"], "name": c["name"], "neu": c["neu"]}, ensure_ascii=False)
         note = "<br><span class=hot>Keine CVE bekannt zu: %s</span>" % e(", ".join(c["leer"])) if c["leer"] else ""
         note += "<br><span class=dim>Hinweis der KI: %s</span>" % e(c["hinweis"]) if c["hinweis"] else ""
+        note += "".join("<br><span class=dim>%s</span>" % e(t) for t in austausch.extra_text(c["neu"]))
         rows.append("<tr><td><label><input type=checkbox name=neu value='%s' checked> %s</label></td><td>%s</td><td><b>%s</b> %s%s</td></tr>" % (
             e(raw), e(("Stack " if c["art"] == "stacks" else "") + c["name"]), e(rule_text(c["alt"])),
             e(c["neu"].get("name", "")), e(rule_text(c["neu"])), note))
@@ -594,7 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             self.reply(200, report_page(self.job, self.files))
         elif path == "/stand":
-            self.reply(200, page("Aktualisierung", "<p><a href='/'>Zum Bericht</a></p>" + status_body(self.job, self.files),
+            self.reply(200, page(status_title(self.job), "<p><a href='/'>Zum Bericht</a></p>" + status_body(self.job, self.files),
                                  self.job.running))
         elif path == "/angaben":
             self.reply(200, inputs_page(self.job, self.files, "gespeichert" in query, self.access, self.base()))
@@ -651,8 +711,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/ki":
             rating = one("zweck") == "bewertung"
             access = self.rating if rating else self.access
-            access.create() if one("aktion") == "neu" else access.revoke()
-            return self.redirect("/bewertungen" if rating else "/angaben")
+            new = one("aktion") == "neu"
+            access.create() if new else access.revoke()
+            return self.redirect(("/bewertungen" if rating else "/angaben") + ("?neu=1" if new else ""))
         if path.startswith("/bewertungen/"):
             return self.save_ratings(path, form)
         if path == "/vorschlaege":
@@ -740,6 +801,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+                                                    "script-src '" + SCRIPT_HASH + "'; "
                                                     "base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(raw)

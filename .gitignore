@@ -8,6 +8,7 @@
 /inventar*.json
 !/inventar.beispiel.json
 /produkte.json
+/zuordnung*.json
 /stacks.json
 /bewertungen.json
 /bericht*

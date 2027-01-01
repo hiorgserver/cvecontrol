@@ -63,7 +63,7 @@ python3 -m cveabgleich web
 ```
 
 Zeigt den Bericht unter `http://127.0.0.1:8080` an. Über „Aktualisieren“ laufen dort `arcane`, `aktualisieren` und `bericht`
-nacheinander. Unter „Angaben“ trägst du nach, was das Programm nicht selbst ermitteln kann:
+nacheinander. Danach führt ein Knopf zum nächsten Schritt: offene Angaben ergänzen oder Lücken bewerten. Unter „Angaben“ trägst du nach, was das Programm nicht selbst ermitteln kann:
 
 - **Versionen**, die ein Image nicht nennt. Die Angabe gilt für alle Container mit genau diesem Image. Ändert es sich, erscheint
   der Eintrag wieder, mit der letzten Version als Erinnerung.
@@ -92,7 +92,8 @@ vorausgewählt.
 - Dieser Link zeigt auch Versionen und offene Lücken, aber keine Server. Gib ihn nur einer KI, der du das anvertraust.
 
 Gespeichert wird in `inventar-arcane.json`, `produkte.json` und `bewertungen.json`, der vorige Stand bleibt jeweils als `.alt` liegen. Während einer
-Aktualisierung ist das Speichern gesperrt. Seltene Felder wie `zaehlt_als` oder `behoben` pflegst du weiter in der Datei.
+Aktualisierung ist das Speichern gesperrt. Seltene Felder wie `zaehlt_als` oder `behoben`
+pflegst du in der Datei oder übernimmst sie beim Hochladen und über den KI-Link.
 
 ## Zentral als Docker-Stack
 

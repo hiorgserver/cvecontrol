@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import html
 import http.client
 import json
@@ -101,7 +103,13 @@ class Web(unittest.TestCase):
         self.assertIn("href='/stand'", body)
         self.assertFalse(os.path.exists("bericht.html.neu"))
         self.assertTrue(os.path.exists("bericht.json"))
-        self.assertIn("Schritt &lt;arcane&gt;", self.ask("GET", "/stand")[1])
+        body = self.ask("GET", "/stand")[1]
+        self.assertIn("Schritt &lt;arcane&gt;", body)
+        self.assertIn("<title>Aktualisierung fertig</title>", body)
+        self.assertRegex(body, "class='next main' href='/bewertungen'")
+        # mit offenen Angaben geht es zuerst dorthin
+        self.prepare()
+        self.assertRegex(self.ask("GET", "/stand")[1], r"class='next main' href='/angaben'>Weiter: \d+ offene")
 
     def test_only_one_run(self):
         self.touch("warten")
@@ -109,6 +117,7 @@ class Web(unittest.TestCase):
         self.assertFalse(self.job.start())
         body = self.ask("GET", "/stand")[1]
         self.assertIn("http-equiv=refresh", body)
+        self.assertNotIn("class='done", body)
         self.assertNotIn("<button>", body)
 
     def test_failed_step_keeps_going(self):
@@ -124,7 +133,9 @@ class Web(unittest.TestCase):
         self.job.start()
         self.finish()
         self.assertEqual(self.ask("GET", "/")[1], "alt")
-        self.assertIn("kein neuer Bericht", self.ask("GET", "/stand")[1])
+        body = self.ask("GET", "/stand")[1]
+        self.assertIn("kein neuer Bericht", body)
+        self.assertNotIn("class='next", body)
 
     def test_hanging_step_is_stopped(self):
         self.touch("warten")
@@ -221,6 +232,24 @@ class Web(unittest.TestCase):
         everything = self.ask("GET", "/zuordnungen.json?umfang=alle")[1]
         self.assertIn("keine neuen Zuordnungen", self.upload(everything)[1])
 
+    def test_exchange_special_fields(self):
+        self.prepare()
+        file = lambda rule: json.dumps({"format": "cvecontrol-zuordnung", "images": {"foo/<neu>": {"zuordnung": rule}}})
+        good = {"produkte": ["neu/neu"], "zaehlt_als": {"7.6": "3.6", "*": "RELEASE.2025-10-15T17-29-55Z"}, "vorbehalt": "<eigene Fixes>",
+                "behoben": {"CVE-2026-1234": "7.6.2"}, "quelle": "docker.io/neu/neu"}
+        body = self.upload(file(good))[1]
+        # wer Luecken ausblendet, muss beim Pruefen zu sehen sein
+        for text in ("7.6 → 3.6", "gilt als behoben: CVE-2026-1234 → 7.6.2", "&lt;eigene Fixes&gt;"):
+            self.assertIn(text, body)
+        self.send("/zuordnungen/speichern", neu=[html.unescape(re.search(r"name=neu value='([^']*)'", body).group(1))])
+        self.assertEqual(self.load("produkte.json")["foo/<neu>"], good)
+        self.assertIn("keine neuen Zuordnungen", self.upload(file(good))[1])
+        for bad in ({"zaehlt_als": "3.6"}, {"zaehlt_als": {"7.6": "x"}}, {"behoben": {"egal": "1.0"}}, {"behoben": {"CVE-2026-1234": 1}},
+                    {"quelle": "http://intern/x"}, {"vorbehalt": ["x"]}):
+            self.assertIn("Nicht übernommen", self.upload(file(dict(good, **bad)))[1], bad)
+        self.assertIn("nur zusammen mit", self.upload(file({"ignorieren": True, "behoben": good["behoben"]}))[1])
+        self.assertNotIn("7.6", self.ask("GET", "/zuordnungen.json?umfang=alle")[1].split('"images"', 1)[1])
+
     def test_exchange_rejects(self):
         self.prepare()
         for text in ("kein json", "{}", '{"format": "cvecontrol-zuordnung", "images": []'):
@@ -250,6 +279,18 @@ class Web(unittest.TestCase):
     def link(self):
         self.assertEqual(self.send("/ki", aktion="neu")[0], 303)
         return re.search(r"http://127[^/]+(/ki/[\w-]{40,})", self.ask("GET", "/angaben")[1]).group(1)
+
+    def test_copy_button(self):
+        self.prepare()
+        body = self.ask("GET", "/angaben")[1]
+        self.assertNotIn("<script>", body)
+        self.assertLess(body.index("Mit KI zuordnen"), body.index("Nicht zugeordnete Images"))
+        self.link()
+        answer, body = self.ask("GET", "/angaben?neu=1")
+        self.assertIn("id=kopieren", body)
+        script = re.search("<script>(.*?)</script>", body, re.S).group(1)
+        digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+        self.assertIn("script-src 'sha256-%s'" % digest, answer.headers["Content-Security-Policy"])
 
     def test_link(self):
         self.prepare()
