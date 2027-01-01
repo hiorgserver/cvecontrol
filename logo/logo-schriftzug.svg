@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 376 64" role="img" aria-label="cvecontrol">
+  <style>.c{fill:#26323d}.schrift{stroke:#26323d}@media(prefers-color-scheme:dark){.c{fill:#e9ecef}.schrift{stroke:#e9ecef}}</style>
+  <path class="c" d="M6.52 24.50 13.01 20.75 13.01 43.25 32.50 54.50 56.00 40.93 56.00 48.43 32.50 62.00 6.52 47.00Z"/>
+  <path fill="#2f9461" d="M56.00 15.57 32.50 2.00 6.52 17.00 6.52 24.50 32.50 9.50 56.00 23.07Z"/>
+  <path class="c" d="M18.64 31.50 25.14 27.75 25.14 36.25 32.50 40.50 43.00 34.44 43.00 41.94 32.50 48.00 18.64 40.00Z"/>
+  <path fill="#d1453b" d="M43.00 22.06 32.50 16.00 18.64 24.00 18.64 31.50 32.50 23.50 43.00 29.56Z"/>
+  <path class="schrift" fill="none" stroke-width="4" stroke-linejoin="round" d="M109.9 26.1A14 14 0 1 0 109.9 45.9M117.81 20 129.81 50 141.81 20M148.31 36H176.31A14 14 0 1 0 172.21 45.9"/>
+  <path class="schrift" fill="none" stroke-width="8" stroke-linejoin="round" d="M207.8 27.51A12 12 0 1 0 207.8 44.49M218.63 36A12 12 0 1 1 242.63 36A12 12 0 1 1 218.63 36ZM254.63 20V52M254.63 34.5A10.5 10.5 0 0 1 275.63 34.5V52M292.63 11V41A7 7 0 0 0 299.63 48H305.63M283.63 24H305.63M313.63 20V52M313.63 34A10 10 0 0 1 323.63 24H326.63M332.63 36A12 12 0 1 1 356.63 36A12 12 0 1 1 332.63 36ZM368.63 6V52"/>
+</svg>

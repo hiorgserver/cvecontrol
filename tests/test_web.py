@@ -227,6 +227,17 @@ class Web(unittest.TestCase):
             os.environ["ARCANE_URL"] = "https://arcane.example.com"
             self.assertIsNone(self.job.skip("arcane"))
 
+    def test_logo(self):
+        answer, body = self.ask("GET", "/logo.svg")
+        self.assertEqual((answer.status, answer.headers["Content-Type"]), (200, "image/svg+xml; charset=utf-8"))
+        self.assertIn("<svg", body)
+        self.assertIn("img-src 'self'", answer.headers["Content-Security-Policy"])
+        self.touch("bericht.html", "<title>Alt</title><h1>Alt</h1>" + report.BAR)
+        for path in ("/", "/stand"):
+            body = self.ask("GET", path)[1]
+            self.assertIn("<link rel=icon", body)
+            self.assertIn("<img src='/logo.svg'", body)
+
     def test_only_known_paths(self):
         self.touch("produkte.json", "geheim")
         for path in ("/produkte.json", "/../produkte.json", "/lauf.log"):

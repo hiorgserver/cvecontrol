@@ -1,4 +1,4 @@
-# cvecontrol
+<h1><img src="logo/logo-schriftzug.svg" alt="cvecontrol" width="400"></h1>
 
 Zeigt je Server und Anwendung, welches Upgrade wie viele CVEs **der Anwendung selbst** behebt,
 sortiert nach Dringlichkeit. Paket-CVEs innerhalb der Images sind nicht enthalten.
@@ -289,6 +289,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | `tags.py` | Tag-Empfehlungen aus den Registries |
 | `report.py` | Text-, JSON- und HTML-Bericht |
 | `web.py` | Webserver: Seiten, startet die Befehle als eigene Prozesse |
+| `logo.svg` | Zeichen für Favicon und Kopf der Webseite; mit Schriftzug in `logo/` |
 | `angaben.py` | Fehlende Versionen und Zuordnungen finden und speichern |
 
 Grundsätze:

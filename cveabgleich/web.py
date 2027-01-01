@@ -21,6 +21,9 @@ from .sources import SourceError, Store
 
 REPORT = "bericht.html"
 LOG = "lauf.log"
+LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.svg")
+ICON = "<link rel=icon type='image/svg+xml' href='/logo.svg'>"
+BRAND = "<a href='/' style='float:left;margin-right:.6rem'><img src='/logo.svg' width=36 height=36 alt='Zum Bericht' style='display:block'></a>"
 STEP_LIMIT = 2 * 3600  # haengt ein Abruf, darf er die naechste Aktualisierung nicht fuer immer sperren
 STEPS = (("Software und Versionen aus Arcane lesen", ["arcane"]),
          ("CVE-Daten aktualisieren", ["aktualisieren"]),
@@ -127,8 +130,8 @@ def inventory_hint(files):
 
 def page(title, body, refresh=False):
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>%s"
-            "<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}\nform{margin:.5rem 0}ul:has(input){list-style:none;padding:0}</style><h1>%s</h1>%s</html>" % (
-                "<meta http-equiv=refresh content=3>" if refresh else "", title, report.CSS, title, body))
+            "%s<title>%s</title><style>%s\npre{white-space:pre-wrap;overflow-wrap:anywhere}\nform{margin:.5rem 0}ul:has(input){list-style:none;padding:0}</style>%s<h1>%s</h1>%s</html>" % (
+                "<meta http-equiv=refresh content=3>" if refresh else "", ICON, title, report.CSS, BRAND, title, body))
 
 
 def report_page(job, files):
@@ -140,7 +143,9 @@ def report_page(job, files):
         return page("Upgrade-Rangliste", "<p>Es gibt noch keinen Bericht.</p>" + status_body(job, files))
     bar = "<p>Bericht vom %s. <a href='/stand'>%s</a> · <a href='/angaben'>%s</a></p>" % (
         _clock(stamp), "Aktualisierung läuft …" if job.running else "Aktualisieren", open_items(files))
-    return text.replace(report.BAR, bar, 1)
+    for mark, new in (("<title>", ICON + "<title>"), ("<h1>", BRAND + "<h1>"), (report.BAR, bar)):
+        text = text.replace(mark, new, 1)
+    return text
 
 
 def open_items(files):
@@ -304,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/aktualisieren", "/bericht"):
             # Nach einer zwischenzeitlichen Anmeldung kommt der Browser per GET zurueck; das startet bewusst nichts
             self.redirect("/stand")
+        elif path == "/logo.svg":
+            with open(LOGO, encoding="utf-8") as f:
+                self.reply(200, f.read(), "image/svg+xml", "max-age=3600")
         elif path == "/gesund":
             self.reply(200, "ok")
         else:
@@ -357,15 +365,16 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def reply(self, code, text):
+    def reply(self, code, text, kind="text/html", cache="no-store"):
         raw = text.encode("utf-8")
         self.send_response(code)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+                                                    "base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(raw)
 
