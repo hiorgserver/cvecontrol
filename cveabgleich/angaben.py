@@ -7,13 +7,13 @@ import re
 import shutil
 from collections import namedtuple
 
-from . import cli, match, stacks
+from . import basis, cli, match, stacks
 from . import versions as V
 from .arcane import write_private
 from .images import split_image
 from .sources import SourceError
 
-OWN = "eigene Images"
+OWN = basis.OWN
 _FILLER = {"self", "hosted", "selfhosted", "docker", "compose", "stack", "app", "server", "local", "prod", "test", "dev", "new", "the"}
 UNKNOWN = "kein Produkt in OpenCVE gefunden"
 
@@ -79,8 +79,12 @@ def overview(inventory, mapping):
         item["einzeln"] |= role is None
         if e.get("stack"):
             item["stacks"].add(e["stack"])
-            s = groups.setdefault(e["stack"], {"name": e["stack"], "orte": [], "images": {}, "regel": rules.get(stacks.PREFIX + e["stack"])})
+            s = groups.setdefault(e["stack"], {"name": e["stack"], "orte": [], "images": {}, "regel": rules.get(stacks.PREFIX + e["stack"]),
+                                                 "dienste": {}, "aus": {}})
             s["orte"].append(e.get("server", "-"))
+            s["dienste"].setdefault(repo, set()).update(e.get("dienste") or [])
+            if role == "aus":
+                s["aus"][repo] = rule.get("grund") or "ohne Angabe"
             s["images"][repo] = s["images"].get(repo, True) and known
         if role == "teil" or rule.get("ignorieren") or rule.get("pruefen"):
             continue
@@ -112,6 +116,34 @@ def set_version(inventory, image, image_id, version):
         e["version"], e["versionsquelle"] = version or None, "von Hand" if version else None
         e.pop("zuletzt", None)
     write(inventory, data)
+
+
+def ignored(stack):
+    return bool((stack["regel"] or {}).get("ignorieren"))
+
+
+def ignore(mapping, names, known, reason=None):
+    """Blendet Stacks ("shop") oder Images nur in einem Stack ("shop/phpmyadmin") dauerhaft aus; ohne reason kommen sie zurueck, mit ihrer frueheren Zuordnung. known: aus overview()"""
+    there = {s["name"] for s in known} | {"%s/%s" % (s["name"], repo) for s in known for repo in s["images"]}
+    if not names or set(names) - there:
+        raise SourceError("Bitte mindestens einen Eintrag aus der Liste auswählen")
+    if reason is not None:
+        reason = " ".join(reason.split())
+        if not 3 <= len(reason) <= 200:
+            raise SourceError("Bitte einen kurzen Grund angeben (3 bis 200 Zeichen), er steht später im Bericht")
+
+    def update(rules):
+        for name in names:
+            rule = dict(rules.get(stacks.PREFIX + name) or {})
+            if reason is not None:
+                rule.update(ignorieren=True, grund=reason)
+            else:
+                rule.pop("ignorieren", None)
+                rule.pop("grund", None)
+            rules[stacks.PREFIX + name] = rule
+            if not assigned(rule):
+                del rules[stacks.PREFIX + name]
+    change_rules(mapping, update)
 
 
 def set_rule(mapping, repo, action, products=(), name="", known=(), stack=None, source=""):

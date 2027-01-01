@@ -68,6 +68,7 @@ nacheinander. Danach führt ein Knopf zum nächsten Schritt: offene Angaben erg�
 - **Versionen**, die ein Image nicht nennt. Die Angabe gilt für alle Container mit genau diesem Image. Ändert es sich, erscheint
   der Eintrag wieder, mit der letzten Version als Erinnerung.
 - **Zuordnungen** neuer Images zu OpenCVE-Produkten, mit Vorschlägen und Suche, oder das Ausblenden von Images.
+- **Stacks oder einzelne Images darin ignorieren**, deren Lücken dich nicht interessieren (siehe [Stacks](#stacks)).
 - **Ganze Stacks** statt einzelner Images, wenn du sie ohnehin nur als Ganzes aktualisierst (siehe [Stacks](#stacks)).
 
 Viele Zuordnungen auf einmal erledigt eine KI deiner Wahl, auf einem von zwei Wegen unter „Angaben“:
@@ -198,13 +199,14 @@ vor dem Befehl. Felder:
 | `image` | Image mit Tag, Pflichtfeld |
 | `server`, `name` | frei wählbar |
 | `version` | nötig, wenn der Tag keine genaue Version enthält (`latest`, `8.2`) |
+| `basis` | optional, nur bei eigenen Images: Software, auf der sie aufbauen (siehe [Eigene Images](#eigene-images)) |
 | `neueste` | optional: verfügbare Version, deren Wirkung geprüft werden soll |
 
 `produkte.json`: Zuordnung von Image zu OpenCVE-Produkten.
 
 - `produkte`: eindeutige Produktnamen im Format `hersteller/produkt`
 - `name`: Anzeigename; Images mit denselben Produkten und derselben Version stehen in einer Zeile
-- `ignorieren`: `true` blendet ein Image aus, z. B. eigene Images; `grund` erscheint am Ende des Berichts
+- `ignorieren`: `true` blendet ein Image aus, z. B. eigene Images (deren Basis bleibt sichtbar); `grund` erscheint am Ende des Berichts
 - `pruefen`: Text, der statt eines Abgleichs unter „Prüfen“ erscheint, z. B. wenn ein Image anders zählt als das Produkt
 - `sammel`: Sammelnamen eines Herstellers für mehrere Komponenten; Treffer gelten als „unklar“
 - `zaehlt_als`: rechnet die Image-Version in die Zählung des Produkts um, z. B. `{"7.6": "3.6"}` für Confluent Kafka.
@@ -230,11 +232,37 @@ Bericht, und nur die Anwendung selbst wird abgeglichen. **Lücken in den übrige
 aktiv ausgenutzte.** Welche das betrifft, steht am Ende des Berichts. Die Zuordnung gilt für gleichnamige Stacks auf allen Servern.
 Sollen die Lücken sichtbar bleiben, ordne die Images einzeln zu: Bei „komplett“ steht der Stack trotzdem als ein Eintrag da.
 
+**Ignorieren:** Unter „Angaben“ nimmst du ganze Stacks oder einzelne Images darin mit einem Grund dauerhaft aus dem Bericht, z. B. interne Anwendungen hinter
+einer vorgeschalteten Anmeldung. Dort holst du sie auch zurück, eine frühere Zuordnung bleibt erhalten. Ignoriertes steht nur noch
+am Ende des Berichts, **auch aktiv ausgenutzte Lücken werden dann nicht gemeldet**. Das gilt für gleichnamige Stacks auf allen Servern und
+auch nach Updates. In `produkte.json` sieht es so aus: `"stack:beispiel": {"ignorieren": true, "grund": "nur nach Anmeldung erreichbar"}`,
+für ein einzelnes Image mit dem Schlüssel `"stack:beispiel/phpmyadmin"`. In anderen Stacks wird dieses Image weiter gemeldet.
+
 Zu einzelnen Containern steht dabei, ob es genügt, das Image neu zu ziehen (beweglicher Tag wie `postgres:16`), oder ob
 der Tag im Compose geändert werden muss (`postgres:16.3`).
 
 Die mitgelieferten Regeln stehen in [cveabgleich/stacks.json](cveabgleich/stacks.json). Eigene Regeln im selben Format
 in `stacks.json` haben Vorrang; diese Datei bleibt lokal.
+
+## Eigene Images
+
+Eigene Images (`ignorieren` mit `grund` „eigene Images“) erben von ihrem Grundimage Variablen wie `PHP_VERSION`. Der Befehl `arcane` liest
+daraus die Basis, und der Bericht zeigt deren Lücken samt der Version, mit der ihr neu bauen solltet, z. B. „PHP 8.3.37 (Basis von
+firma/web)“. Erkannt werden PHP, nginx, Node.js, Python, Apache httpd, Ruby, Tomcat und Caddy.
+
+- Vorgeschlagen werden nur Versionen, zu denen es auf Docker Hub ein offizielles Image gibt. Ob du deren Variante (`-alpine`) nutzt,
+  prüft das Programm nicht.
+- Lücken im eigenen Code und in nachinstallierten Paketen fehlen weiterhin.
+- Nennt das Image nur `8.4` oder gar nichts, weil die Software als Paket installiert ist, setze beim Bauen ein Label mit der wirklich
+  installierten Version. Mehrere trennst du mit Komma:
+
+```bash
+docker build --label cvecontrol.basis="php:8.4.29" .
+```
+
+- Ein genauer Tag in `org.opencontainers.image.base.name` wird ebenfalls gelesen, z. B. `docker.io/library/php:8.4.29-fpm`.
+- In „komplett“ gepflegten Stacks wie Sentry entfällt das: Dort bestimmt der Hersteller die Basis.
+- Ohne Arcane trägst du die Basis im Inventar ein: `"basis": [{"name": "php", "version": "8.4.29"}]`.
 
 ## Tags für automatische Patches
 
@@ -322,6 +350,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 |---|---|
 | `cli.py` | Befehle; `evaluate()` führt alles zusammen |
 | `arcane.py` | Inventar aus Arcane, Versionserkennung |
+| `basis.py` | Basis eigener Images erkennen, Hinweis zum Neubau |
 | `sources.py` | OpenCVE-Daten, MITRE, NVD, Index und Cache |
 | `versions.py` | Versionen und Bereiche lesen und vergleichen |
 | `match.py` | Urteil je CVE und Quelle, Stufe, Zielversionen |

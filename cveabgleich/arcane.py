@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import match
+from . import basis, match
 from . import versions as V
 from .env import others_can_read
 from .images import split_image
@@ -167,8 +167,8 @@ def update_state(info, version, labels, repo=""):
     return out
 
 
-def collect(client, log=print, stopped=False):
-    """Liefert (Eintraege, Hinweise, nicht abgefragte Server)."""
+def collect(client, log=print, stopped=False, own=lambda repo: False):
+    """Liefert (Eintraege, Hinweise, nicht abgefragte Server). own(Image): Soll die Basis ermittelt werden?"""
     entries, notes, missing = [], [], []
     agents = list(client.pages("/agents"))
     if not agents:
@@ -226,6 +226,9 @@ def collect(client, log=print, stopped=False):
                 # Im containerd-Speicher von Docker ist die imageId selbst die Pruefsumme aus der Registry
                 found_in = [d.rpartition("@")[2] for d in (detail(image_id) or {}).get("repoDigests") or []]
                 entry["pruefsummen"] = sorted({d for d in found_in + [image_id] if d.startswith("sha256:")})
+            based = basis.find((detail(image_id) or {}).get("config")) if own(repo) else []
+            if based:
+                entry["basis"] = based
             if state.get("neueste"):
                 entry["neueste"] = state["neueste"]
             found[(image, image_id, stack)] = entry

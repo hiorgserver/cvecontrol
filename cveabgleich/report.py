@@ -10,7 +10,8 @@ ORDER = ("verfuegbar", "zweig", "gesamt")
 
 
 def upgrades(row):
-    return [(k, row["targets"][k]) for k in ORDER if k in row["targets"]]
+    """Bei der Basis eigener Images steht das Ziel schon im Rat zum Neubau."""
+    return [] if row.get("basis_von") else [(k, row["targets"][k]) for k in ORDER if k in row["targets"]]
 
 
 def grade(row):
@@ -39,7 +40,8 @@ def title(row):
     where = row["server"]
     if row.get("stack"):
         where = "Stack %s auf %s" % (row["stack"], where)
-    return "%s %s" % (row["name"], row["version"] or "?"), where
+    based = " (Basis von %s)" % ", ".join(row["basis_von"]) if row.get("basis_von") else ""
+    return "%s %s%s" % (row["name"], row["version"] or "?", based), where
 
 
 def sort_key(row):
@@ -119,7 +121,7 @@ def as_dict(rows, problems, stand):
 
     plain = lambda r: {
         "stack": r.get("stack"), "image": r.get("repo"), "images": r.get("images") or [], "dienste": r.get("dienste") or [],
-        "stack_version": r.get("stack_version"), "anwendung": r.get("anwendung"), "herkunft": r.get("herkunft"),
+        "stack_version": r.get("stack_version"), "basis_von": r.get("basis_von") or [], "anwendung": r.get("anwendung"), "herkunft": r.get("herkunft"),
         "nicht_relevant": [dict(cve(c, r), begruendung=why) for c, why in r.get("ignored") or []], "empfehlung": r.get("ways", []),
         "name": r["name"], "server": r["server"], "version": r["version"], "stufe": LEVELS[grade(r)],
         "fehler": r.get("error"), "hinweise": r.get("notes", []), "geprueft": r["total"],

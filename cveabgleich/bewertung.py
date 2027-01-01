@@ -131,9 +131,11 @@ def listing(report, ratings, view, unclear=False, only=None):
         group = out.setdefault((part.get("stack"), part.get("stack_version")), {
             "stack": part.get("stack"), "anwendung": part.get("anwendung"), "stack_version": part.get("stack_version"),
             "herkunft": part.get("herkunft"), "alle_images": sorted(stack["images"]) if stack else part["images"], "komponenten": []})
-        main = not stack or angaben.main_image(stack) in part["images"]
+        based = bool(part.get("basis_von"))
+        main = not based and (not stack or angaben.main_image(stack) in part["images"])
         group["komponenten"].append({"image": part["image"], "name": part["name"], "version": part["version"],
-                                     "dienste": part.get("dienste") or [], "ist_die_anwendung_selbst": main, "cves": cves})
+                                     "dienste": part.get("dienste") or [], "ist_die_anwendung_selbst": main,
+                                     "basis_eines_eigenen_images": based, "cves": cves})
     return {"stacks": list(out.values()), "versionsabgleich_unklar": unsure}
 
 

@@ -33,6 +33,7 @@ LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo.svg")
 ICON = "<link rel=icon type='image/svg+xml' href='/logo.svg'>"
 BRAND = "<a href='/' style='float:left;margin-right:.6rem'><img src='/logo.svg' width=36 height=36 alt='Zum Bericht' style='display:block'></a>"
 STYLE = """
+li>details{margin:0 0 .4rem 1.6rem}li>details>ul{padding-left:1rem!important}
 .done{border:2px solid #2e7d32;border-radius:8px;padding:.8rem 1rem;margin:1rem 0}.done.part{border-color:#c62828}
 .done>b{font-size:1.2rem}.next{display:inline-block;margin:.6rem .6rem 0 0;padding:.5rem 1rem;border:1px solid #2e7d32;border-radius:6px;
 text-decoration:none;color:inherit}.next.main{background:#2e7d32;color:#fff;font-weight:600}"""
@@ -373,6 +374,8 @@ def inputs_page(job, files, saved, access, base):
                    + "".join(version_form(i, "Ändern") for i in manual))
     if every and not first:
         out.append(exchange_form(loose, access, base))
+    if view.stacks:
+        out.append(ignore_form(view.stacks))
     if every:
         out.append("<h2>Alle Zuordnungen</h2>")
         if view.stacks:
@@ -384,6 +387,41 @@ def inputs_page(job, files, saved, access, base):
                    "<tr><th>Image</th><th>Zuordnung</th></tr>%s</table></div></details>" % (len(every), "".join(
                        "<tr><td>%s</td><td>%s</td></tr>" % (link(r), e(rule_text(r["regel"]) if r["einzeln"] else "über den Stack")) for r in every)))
     return page("Angaben", "".join(out))
+
+
+def ignore_form(stacks):
+    """Stacks oder einzelne Images darin dauerhaft aus dem Bericht nehmen und zurueckholen."""
+    box = lambda value, name, text: "<label><input type=checkbox name=eintrag value='%s'> %s</label> <span class=dim>%s</span>" % (
+        e(value), e(name), text)
+    form = "<form method=post action='/ignorieren'><ul>%s</ul>%s</form>"
+
+    def image(s, repo):
+        other = sorted(d for d in s["dienste"].get(repo) or () if d != repo.rpartition("/")[2])
+        return box("%s/%s" % (s["name"], repo), repo, e("Dienst " + ", ".join(other)) if other else "")
+
+    hidden, shown = [], []
+    for s in stacks:
+        if angaben.ignored(s):
+            hidden.append(box(s["name"], s["name"], "ganzer Stack: " + e(s["regel"].get("grund") or "ohne Angabe")))
+            continue
+        hidden += [box("%s/%s" % (s["name"], repo), "%s: %s" % (s["name"], repo), e(why)) for repo, why in sorted(s["aus"].items())]
+        # Ein als Ganzes zugeordneter Stack gleicht seine uebrigen Images ohnehin nicht ab
+        single = [] if angaben.assigned(s["regel"]) or len(s["images"]) < 2 else [r for r in sorted(s["images"]) if r not in s["aus"]]
+        shown.append(box(s["name"], s["name"], places(s["orte"])) + ("<details><summary>nur einzelne Images</summary><ul>%s</ul></details>" % "".join(
+            "<li>%s</li>" % image(s, r) for r in single) if single else ""))
+    items = lambda found: "".join("<li>%s</li>" % f for f in found)
+    out = ["<h2>Stacks und Images ignorieren</h2><p class=dim>Für alles, dessen Lücken dich nicht interessieren, etwa weil es nur nach einer "
+           "vorgeschalteten Anmeldung erreichbar ist. Es fehlt dann dauerhaft im Bericht, auch mit aktiv ausgenutzten Lücken. Am Ende des "
+           "Berichts steht es mit deinem Grund. Gilt für gleichnamige Stacks auf allen Servern.</p>"]
+    if hidden:
+        out.append("<p><b>%d ignoriert</b></p>" % len(hidden) + form % (
+            items(hidden), "<button name=aktion value=zeigen>Ausgewählte wieder aufnehmen</button>"))
+    if shown:
+        out.append(("<details><summary>Auswählen</summary>%s</details>" % form) % (
+            items(shown), "<p><label>Grund <input name=grund required minlength=3 maxlength=200 size=50 "
+                          "placeholder='z. B. nur nach Anmeldung erreichbar'></label></p><button name=aktion value=ignorieren>Ausgewählte "
+                          "ignorieren</button>"))
+    return "".join(out)
 
 
 def find_image(files, repo):
@@ -675,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
             with open_store(self.files) as store:
                 data = austausch.export(store, self.view(), query.get("umfang") == "alle")
             self.reply(200, json.dumps(data, ensure_ascii=False, indent=1), "application/json", name="zuordnungen.json")
-        elif path in ("/version", "/zuordnung", "/stack", "/zuordnungen", "/zuordnungen/speichern", "/ki"):
+        elif path in ("/version", "/zuordnung", "/stack", "/ignorieren", "/zuordnungen", "/zuordnungen/speichern", "/ki"):
             self.redirect("/angaben")
         elif path in ("/aktualisieren", "/bericht"):
             # Nach einer zwischenzeitlichen Anmeldung kommt der Browser per GET zurueck; das startet bewusst nichts
@@ -695,7 +733,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self.reply(400, page("Ungültige Anfrage", "<p>Die Anfrage ist leer oder zu groß.</p>"))
         body = self.rfile.read(length)
-        if path not in ("/aktualisieren", "/bericht", "/version", "/zuordnung", "/zuordnungen", "/zuordnungen/speichern",
+        if path not in ("/aktualisieren", "/bericht", "/version", "/zuordnung", "/zuordnungen", "/zuordnungen/speichern", "/ignorieren",
                         "/ki", "/vorschlaege", "/bewertungen/speichern", "/bewertungen/entfernen", "/bewertungen/vorschlaege"):
             return self.reply(404, page("Nicht gefunden", ""))
         if not self.same_site():
@@ -721,6 +759,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.redirect("/angaben")
         if path == "/version":
             self.job.edit(lambda: angaben.set_version(self.files.inventar(), one("image"), one("id"), one("version")))
+        elif path == "/ignorieren":
+            if one("aktion") not in ("ignorieren", "zeigen"):
+                raise SourceError("Unbekannte Aktion")
+            self.job.edit(lambda: angaben.ignore(self.files.produkte, form.get("eintrag", []), self.view().stacks,
+                                                        one("grund") if one("aktion") == "ignorieren" else None))
         elif path == "/zuordnungen/speichern":
             self.save_rules(form.get("neu", []))
         else:

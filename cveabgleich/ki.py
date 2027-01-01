@@ -84,6 +84,8 @@ Die Vorschläge werden nicht direkt gespeichert, der Nutzer prüft sie vorher.
   durch die Anwendung bis in Datenbank und Warteschlange; es gibt noch keinen Exploit; der Hersteller liefert noch kein Update.
 - Bei "aktiv_ausgenutzt": true gilt das besonders streng.
 - "ist_die_anwendung_selbst": true ist die Anwendung, keine Abhängigkeit. Dort ist eine Lücke nur ausnahmsweise nicht relevant.
+- "basis_eines_eigenen_images": true ist Software wie PHP oder nginx, auf der ein selbst entwickeltes Image des Nutzers aufbaut. Dessen
+  Code kennst du nicht. Schlage nur vor, was unabhängig davon nicht zutrifft, oder frage den Nutzer.
 - Die Konfiguration des Nutzers siehst du nicht. Hängt das Ergebnis von ihr ab (eigene nginx-Regeln, veröffentlichte Ports, aktivierte
   Zusatzfunktionen), lass die Lücke offen und nenne dem Nutzer, was er nachsehen soll.
 - Begründung auf Deutsch, ein bis drei Sätze: was die Lücke voraussetzt, warum das hier fehlt und woran du es erkannt hast (Datei, Seite

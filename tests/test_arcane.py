@@ -120,6 +120,15 @@ class Server(unittest.TestCase):
         self.assertEqual([(e["stack"], e["dienste"], e.get("tag_unbekannt")) for e in got],
                          [("shop", ["web", "cron"], None), (None, [], None), ("shop", ["db"], True)])
 
+    def test_base_of_own_images(self):
+        self.api.agents = [{"id": "0", "name": "a"}]
+        self.api.containers = {"0": [box("firma/web:1.2.3", image_id="sha256:1"), box("x/app:1.2.3", image_id="sha256:2")]}
+        self.api.images = {"sha256:1": {"config": {"env": ["PHP_VERSION=8.4.29", "DB_PASSWORD=geheim"]}}}
+        own, other = self.collect(own=lambda repo: repo == "firma/web")[0]
+        self.assertEqual(own["basis"], [{"name": "php", "version": "8.4.29"}])
+        self.assertNotIn("basis", other)
+        self.assertNotIn("geheim", json.dumps(own))
+
     def test_digests_for_registry_lookup(self):
         self.api.agents = [{"id": "0", "name": "a"}]
         self.api.containers = {"0": [box("x/app:latest", image_id="sha256:1"), box("x/app:1.2.3", image_id="sha256:2")]}

@@ -47,6 +47,8 @@ GUIDE = ["Aufgabe: Ergänze in dieser Datei die Felder 'zuordnung' und gib die g
 
 
 def subset(rule):
+    if (rule or {}).get("ignorieren"):  # eine fruehere Zuordnung ruht dann nur
+        return {f: rule[f] for f in ("ignorieren", "grund") if rule.get(f)}
     return {f: rule[f] for f in FIELDS if (rule or {}).get(f)}
 
 

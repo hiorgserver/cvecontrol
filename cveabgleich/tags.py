@@ -158,6 +158,47 @@ def choose(found, version, hits=(), cands=()):
     return (nums if nums in usable else None), near, far
 
 
+def _fetch(store, offline, jobs, load, slot):
+    """Netzabrufe parallel, Datenbank nur im Hauptthread."""
+    def cached(slot):
+        body = json.loads(store.meta(slot) or "null")
+        return body and body["wert"] if body and (offline or time.time() - body["abruf"] < MAX_AGE) else None
+
+    out = {j: cached(slot(j)) for j in jobs}
+    todo = [j for j, v in out.items() if v is None and not offline]
+
+    def one(job):
+        try:
+            return retry(lambda: load(job), NET_ERRORS)
+        except (SourceError, ValueError) as exc:
+            return exc
+        except NET_ERRORS as exc:
+            host, repo = job if isinstance(job[0], str) else job[0]
+            return SourceError("%s/%s: %s" % (host, repo, getattr(exc, "reason", exc)))
+
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        for job, value in zip(todo, pool.map(one, todo)):
+            if isinstance(value, Exception):
+                store.problems.append("Tags nicht abrufbar: %s" % value)
+            elif value:
+                out[job] = value
+                store.meta(slot(job), json.dumps({"abruf": time.time(), "wert": value}))
+    store.db.commit()
+    return out
+
+
+def published(store, names, log=print, offline=False, registry=None):
+    """{Name: [Versionen]} der offiziellen Images, aufsteigend und ohne Vorabversionen; nicht abrufbare fehlen."""
+    registry = registry or Registry()
+    places = {("docker.io", "library/" + n): n for n in names}
+    if places:
+        log("Lese Versionen von %s ..." % ", ".join(sorted(names)))
+    lists = _fetch(store, offline, list(places), lambda p: registry.tags(*p), lambda p: "tags:%s/%s" % p)
+    return {places[p]: sorted({V.key(g[1]) for g in map(split_tag, found) if g and len(g[1]) == 3
+                               and not re.match(r"-(rc|alpha|beta|dev|preview)", g[2])})
+            for p, found in lists.items() if found}
+
+
 def advise(store, rows, log=print, offline=False, registry=None):
     """Ergaenzt jede Zeile um row['tagrat']; None, wenn die Registry nicht oeffentlich ist."""
     registry = registry or Registry()
@@ -170,34 +211,7 @@ def advise(store, rows, log=print, offline=False, registry=None):
     if wanted:
         log("Lese Tags von %d Images ..." % len(wanted))
 
-    def cached(slot):
-        body = json.loads(store.meta(slot) or "null")
-        return body and body["wert"] if body and (offline or time.time() - body["abruf"] < MAX_AGE) else None
-
-    def fetch(jobs, load, slot):
-        """Netzabrufe parallel, Datenbank nur im Hauptthread."""
-        out = {j: cached(slot(j)) for j in jobs}
-        todo = [j for j, v in out.items() if v is None and not offline]
-
-        def one(job):
-            try:
-                return retry(lambda: load(job), NET_ERRORS)
-            except (SourceError, ValueError) as exc:
-                return exc
-            except NET_ERRORS as exc:
-                host, repo = job if isinstance(job[0], str) else job[0]
-                return SourceError("%s/%s: %s" % (host, repo, getattr(exc, "reason", exc)))
-
-        with concurrent.futures.ThreadPoolExecutor(6) as pool:
-            for job, value in zip(todo, pool.map(one, todo)):
-                if isinstance(value, Exception):
-                    store.problems.append("Tags nicht abrufbar: %s" % value)
-                elif value:
-                    out[job] = value
-                    store.meta(slot(job), json.dumps({"abruf": time.time(), "wert": value}))
-        store.db.commit()
-        return out
-
+    fetch = lambda *args: _fetch(store, offline, *args)
     lists = fetch(list(wanted), lambda p: registry.tags(*p), lambda p: "tags:%s/%s" % p)
     picks, checks = [], set()
     for place, members in wanted.items():

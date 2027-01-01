@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from . import arcane, bewertung, match, report, stacks, tags
+from . import arcane, basis, bewertung, match, report, stacks, tags
 from . import versions as V
 from .env import load_env
 from .images import split_image
@@ -39,16 +39,21 @@ def grouped(inventory, mapping, together=()):
     together: (Server, Stack), die als Ganzes aktualisiert werden und daher je Server getrennt bleiben.
     """
     groups = {}
-    for e in stacks.assign(inventory, mapping):
+    known = stacks.assign(inventory, mapping)
+    # In komplett gepflegten Stacks baut der Hersteller die Images, auch wenn sie lokal entstehen
+    mine = [e for e in known if (e.get("server", "-"), e.get("stack")) not in together]
+    for e in basis.expand(mine) + [e for e in known if (e.get("server", "-"), e.get("stack")) in together]:
         repo, tag = split_image(e.get("image", ""))
-        rule, role = e["regel"], e["rolle"]
+        rule, role, based = e["regel"], e["rolle"], e.get("basis_name")
         if rule.get("ignorieren") or role == "teil":
             continue
         version = str(e.get("version") or tag or "")
         products = tuple(sorted((rule.get("produkte") or []) + (rule.get("sammel") or [])))
         ident = (products or repo, V.parse(version, lenient=True) or version, bool(e.get("veraltet")))
         server, stack, notes = e.get("server", "-"), e.get("stack"), row_notes(e)
-        if stack:
+        if based:
+            ident += (based, stack)
+        elif stack:
             ident += (stack, tag, server if (server, stack) in together else None)
         g = groups.get(ident)
         if g is None:
@@ -66,16 +71,24 @@ def grouped(inventory, mapping, together=()):
     return list(groups.values())
 
 
-def hidden(inventory, mapping):
-    """Ausgeblendete Images nach Grund, damit nichts still verschwindet."""
-    reasons, parts = {}, {}
+def hidden(inventory, mapping, covered=()):
+    """Ausgeblendete Images nach Grund, damit nichts still verschwindet. covered: aus basis.covered()"""
+    reasons, parts, whole, single = {}, {}, {}, {}
     for e in stacks.assign(inventory, mapping):
         repo, rule = split_image(e.get("image", ""))[0], e["regel"]
-        if rule.get("ignorieren"):
+        if e["rolle"] == "aus":
+            single.setdefault((e["stack"], rule.get("grund") or "ohne Angabe"), set()).add(repo)
+        elif repo in covered and basis.is_own(rule):
+            reasons.setdefault("eigene Images, nur die Basis ist abgeglichen", set()).add(repo)
+        elif rule.get("ignorieren") and e["rolle"]:
+            whole.setdefault((e["stack"], rule.get("grund") or "ohne Angabe"), set()).add(repo)
+        elif rule.get("ignorieren"):
             reasons.setdefault(rule.get("grund") or "ohne Angabe", set()).add(repo)
         elif e["rolle"] == "teil":
             parts.setdefault(e["stack"], set()).add(repo)
-    return ["Stack %s ist als Ganzes zugeordnet, nicht einzeln abgeglichen: %s" % (s, ", ".join(sorted(v)))
+    return ["Stack %s wird ignoriert (%s), nicht abgeglichen: %s" % (s, why, ", ".join(sorted(v)))
+            for (s, why), v in sorted(whole.items())] + [
+                "Im Stack %s ignoriert (%s): %s" % (s, why, ", ".join(sorted(v))) for (s, why), v in sorted(single.items())] + ["Stack %s ist als Ganzes zugeordnet, nicht einzeln abgeglichen: %s" % (s, ", ".join(sorted(v)))
             for s, v in sorted(parts.items())] + ["Ausgeblendet (%s): %s" % (r, ", ".join(sorted(v))) for r, v in sorted(reasons.items())]
 
 
@@ -106,7 +119,7 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None, 
     rows, cache = [], {}
     members, entries = {}, {}
     for e in stacks.assign(inventory, mapping):
-        if e.get("stack"):
+        if e.get("stack") and not (e["rolle"] == "ganz" and e["regel"].get("ignorieren")):
             members.setdefault((e.get("server", "-"), e["stack"]), set()).add(split_image(e.get("image", ""))[0])
             entries.setdefault((e.get("server", "-"), e["stack"]), []).append(e)
     catalog = catalog or stacks.Catalog()
@@ -131,6 +144,13 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None, 
         row.update(images=entry["repos"], stack_version=apps.get(row["place"]), ignored=[], anwendung=kind and kind["name"],
                    herkunft=kind and {"repo": "https://github.com/" + kind["github"], "compose": kind.get("compose")})
         rows.append(row)
+        based = entry.get("basis_name")
+        if based:
+            row.update(basis_von=entry["repos"], basis_name=based, umgerechnet=False, tag="")
+            if not row["exact"]:
+                row["error"] = ("Das Image nennt nur %s %s ohne genaue Version. Abhilfe: beim Bauen das Label %s=\"%s:<genaue Version>\" setzen"
+                                % (row["name"], version, basis.LABEL, based))
+                continue
         if rule.get("pruefen"):
             row["error"] = rule["pruefen"]
             continue
@@ -171,7 +191,7 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None, 
         if newest and table:
             newest = V.convert(newest, table)
         latest = V.parse(newest, lenient=True) if newest else None
-        hit, row["targets"] = match.recommend(cands, k, row["exact"], latest)
+        hit, row["targets"] = match.recommend(cands, k, row["exact"], latest, basis.KNOWN[based][3] if based else 1)
         order = lambda c: (-c.points_score, c.id)
         row["hit"] = sorted(hit, key=order)
         row["unclear"] = sorted((c for c in cands if c.status(k, row["exact"]) == match.UNKNOWN), key=order)
@@ -181,7 +201,12 @@ def evaluate(store, inventory, mapping, offline=False, log=print, catalog=None, 
         if rule and rule["name"] not in states:
             log("Prüfe Stack %s ..." % rule["name"])
             states[rule["name"]] = stacks.upstream(store, rule, offline)
-    alone = [r for r in rows if r["place"] not in together]
+    built = [r for r in rows if r.get("basis_von")]
+    versions = tags.published(store, {r["basis_name"] for r in built if r["hit"]}, log, offline)
+    for row in built:
+        basis.advise(row, versions.get(row["basis_name"]))
+    out += built
+    alone = [r for r in rows if r["place"] not in together and not r.get("basis_von")]
     # Tags zaehlen wie das Image, Treffer wie das Produkt: bei Umrechnung nicht miteinander vergleichen
     plain = [dict(r, hit=[], cands=()) if r["umgerechnet"] else r for r in alone]
     tags.advise(store, plain, log, offline)
@@ -216,7 +241,7 @@ def tag_rows(store, inventory, mapping, offline, log, catalog, ratings=()):
                                                 if (e.get("server"), e.get("stack")) == p}) or {}).get("art") == "komplett"}
     loose = []
     for e in stacks.assign(inventory, mapping):
-        if (e.get("server"), e.get("stack")) in whole or e["rolle"] == "teil":
+        if (e.get("server"), e.get("stack")) in whole or e["rolle"] == "teil" or (e["rolle"] and e["regel"].get("ignorieren")):
             continue
         repo, tag = split_image(e["image"])
         version = str(e.get("version") or tag or "")
@@ -226,7 +251,7 @@ def tag_rows(store, inventory, mapping, offline, log, catalog, ratings=()):
                    repo=repo, tag=tag, rule=e["regel"], tag_unbekannt=e.get("tag_unbekannt"))
         if base.get("umgerechnet"):
             row["hit"] = []  # zaehlt anders als die Tags
-        if row["rule"] and row["rule"].get("grund") == "eigene Images":
+        if row["rule"] and row["rule"].get("grund") == basis.OWN:
             continue
         done.append(row)
         if slot not in by:
@@ -286,11 +311,14 @@ def read_arcane(args, log):
     old = load(target, {})
     if isinstance(old, list):
         raise SourceError("%s ist von Hand gepflegt und wird nicht überschrieben, bitte andere Datei wählen" % target)
-    entries, notes, missing = arcane.collect(arcane.Client(args.url, arcane.read_key()), log, args.gestoppte)
+    mapping = load(args.produkte, {})
+    # noch nicht zugeordnete Images auch: Wer sie spaeter als eigene einordnet, braucht dann keinen neuen Abruf
+    own = lambda repo: basis.is_own(mapping.get(repo)) or not stacks.usable(mapping.get(repo))
+    entries, notes, missing = arcane.collect(arcane.Client(args.url, arcane.read_key()), log, args.gestoppte, own)
     if missing and not entries:
         raise SourceError("Kein Server konnte gelesen werden. " + "; ".join(notes))
     data = arcane.merge(old, entries, notes, missing)
-    data["hinweise"] += tags.find_versions(data["eintraege"], load(args.produkte, {}), log)
+    data["hinweise"] += tags.find_versions(data["eintraege"], mapping, log)
     arcane.write_private(target, data)
     unknown = [e for e in data["eintraege"] if not e.get("version")]
     print("%d Images auf %d Servern nach %s geschrieben" % (
@@ -369,9 +397,10 @@ def main(argv=None):
             for p in store.problems + notes:
                 print("Hinweis: " + p)
             return 0
-        store.problems += notes + hidden(inventory, mapping)
+        before = len(store.problems)
         rows = evaluate(store, inventory, mapping, args.offline, log, stacks.Catalog(load(args.stacks, [])),
                         bewertung.read(args.bewertungen))
+        store.problems[before:before] = notes + hidden(inventory, mapping, basis.covered(rows))
         stand = store.meta("stand")
         print(report.as_text(rows, store.problems, stand))
         if args.html:

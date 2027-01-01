@@ -24,7 +24,8 @@ SIDE = {"postgres", "redis", "valkey", "mariadb", "mysql", "mongo", "memcached",
 _VAR = re.compile(r"\$\{(\w+)(?::?[-?]([^}]*))?\}|\$(\w+)")
 
 
-# Schluessel in produkte.json fuer ganze Stacks; ein Image-Name enthaelt nie einen Doppelpunkt
+# Schluessel in produkte.json fuer ganze Stacks, mit "/Image" dahinter fuer ein Image nur in diesem Stack.
+# Ein Image-Name enthaelt nie einen Doppelpunkt, ein Compose-Projekt nie einen Schraegstrich.
 PREFIX = "stack:"
 
 
@@ -32,12 +33,18 @@ def usable(rule):
     return bool(rule and (rule.get("produkte") or rule.get("sammel") or rule.get("ignorieren") or rule.get("pruefen")))
 
 
+def part_key(stack, repo):
+    return "%s%s/%s" % (PREFIX, stack, repo)
+
+
 def rule_of(entry, mapping):
-    """(Regel, Rolle). Rolle "ganz": steht fuer den ganzen Stack, "teil": davon abgedeckt, None: einzeln zugeordnet."""
+    """(Regel, Rolle). Rolle "ganz": steht fuer den ganzen Stack, "teil": davon abgedeckt, None: einzeln zugeordnet,
+    "aus": nur in diesem Stack ignoriert."""
     repo = split_image(entry.get("image", ""))[0]
     own, whole = mapping.get(repo) or {}, mapping.get(PREFIX + (entry.get("stack") or ""))
     if not entry.get("stack") or not usable(whole):
-        return own, None
+        here = mapping.get(part_key(entry.get("stack") or "", repo)) or {}
+        return (here, "aus") if entry.get("stack") and here.get("ignorieren") else (own, None)
     if whole.get("ignorieren") or whole.get("pruefen"):
         return whole, "ganz"
     if repo != whole.get("version_von"):

@@ -199,6 +199,43 @@ class Web(unittest.TestCase):
         self.assertNotIn("stack:s", self.load("produkte.json"))
         self.assertEqual(self.ask("GET", "/stack?name=fremd")[0].status, 400)
 
+    def test_ignore_stacks(self):
+        self.prepare()
+        before = self.load("produkte.json")
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", eintrag=["s"], grund=" ")[0], 400)
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", eintrag=["fremd"], grund="intern")[0], 400)
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", grund="intern")[0], 400)
+        self.assertEqual(self.load("produkte.json"), before)
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", eintrag=["s"], grund="nur <intern>")[0], 303)
+        self.assertEqual(self.load("produkte.json")["stack:s"], {"ignorieren": True, "grund": "nur <intern>"})
+        body = self.ask("GET", "/angaben")[1]
+        for text in ("Es fehlen keine Angaben", "1 ignoriert", "nur &lt;intern&gt;"):
+            self.assertIn(text, body)
+        everything = self.ask("GET", "/zuordnungen.json?umfang=alle")[1]
+        self.assertIn("keine neuen Zuordnungen", self.upload(everything)[1])
+        self.assertEqual(self.send("/ignorieren", aktion="zeigen", eintrag=["s"])[0], 303)
+        self.assertEqual(self.load("produkte.json"), before)
+        # eine fruehere Zuordnung des Stacks ruht nur
+        self.send("/zuordnung", stack="s", aktion="zuordnen", produkt=["acme/app"], version_von="acme/app")
+        rule = self.load("produkte.json")["stack:s"]
+        self.send("/ignorieren", aktion="ignorieren", eintrag=["s"], grund="intern")
+        self.assertIn("keine neuen Zuordnungen", self.upload(self.ask("GET", "/zuordnungen.json?umfang=alle")[1])[1])
+        self.send("/ignorieren", aktion="zeigen", eintrag=["s"])
+        self.assertEqual(self.load("produkte.json")["stack:s"], rule)
+
+    def test_ignore_image_in_one_stack(self):
+        self.prepare()
+        before = self.load("produkte.json")
+        self.assertIn("value='s/foo/&lt;neu&gt;'", self.ask("GET", "/angaben")[1])
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", eintrag=["s/fremd"], grund="intern")[0], 400)
+        self.assertEqual(self.send("/ignorieren", aktion="ignorieren", eintrag=["s/foo/<neu>"], grund="nur intern")[0], 303)
+        self.assertEqual(self.load("produkte.json")["stack:s/foo/<neu>"], {"ignorieren": True, "grund": "nur intern"})
+        body = self.ask("GET", "/angaben")[1]
+        self.assertIn("1 ignoriert", body)
+        self.assertNotIn("Nicht zugeordnete Images", body)
+        self.assertEqual(self.send("/ignorieren", aktion="zeigen", eintrag=["s/foo/<neu>"])[0], 303)
+        self.assertEqual(self.load("produkte.json"), before)
+
     def upload(self, text):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         self.addCleanup(conn.close)

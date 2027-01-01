@@ -331,8 +331,8 @@ class Candidate:
         return d.startswith(("rejected reason", "** reject **"))
 
 
-def recommend(cands, k, exact, latest=None):
-    """Sinnvolle Zielversionen: kleinstes Upgrade im selben Hauptzweig und das insgesamt wirksamste."""
+def recommend(cands, k, exact, latest=None, depth=1):
+    """depth: So viele Stellen muessen fuer denselben Zweig gleich sein. Sinnvolle Zielversionen: kleinstes Upgrade im selben Hauptzweig und das insgesamt wirksamste."""
     hit = [c for c in cands if c.status(k, exact) == YES]
     # auch Grenzen anderer Zweige: 2.0 kann eine Luecke wieder enthalten, die 1.5 behebt
     targets = {t for c in cands for t in c.fixes(k) if t > k} if hit else set()
@@ -343,7 +343,7 @@ def recommend(cands, k, exact, latest=None):
         scored.append({"version": t, "fixed": {c.id for c in hit} - left, "left": left, "new": fresh})
     out = {}
     best = lambda rows: min(rows, key=lambda s: (len(s["left"]) + len(s["new"]), s["version"]))
-    same = [s for s in scored if s["version"][0][0] == k[0][0]]
+    same = [s for s in scored if s["version"][0][:depth] == k[0][:depth]]
     if same and best(same)["fixed"]:
         out["zweig"] = best(same)
     if scored and best(scored)["fixed"] and best(scored) is not out.get("zweig"):
