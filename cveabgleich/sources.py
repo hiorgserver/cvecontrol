@@ -1,5 +1,6 @@
 """Datenquellen: OpenCVE-Datenbasis (Git), MITRE-Originaleintraege und NVD."""
 import concurrent.futures
+import http.client
 import json
 import os
 import re
@@ -19,8 +20,23 @@ NVD_MAX_AGE = 20 * 3600
 _CVE_PATH = re.compile(r"^\d{4}/(CVE-\d{4}-\d+)\.json$")
 
 
+# Bricht die Verbindung mitten in der Antwort ab, meldet http.client das nicht als OSError
+NET_ERRORS = (OSError, http.client.HTTPException)
+
+
 class SourceError(Exception):
     pass
+
+
+def retry(action, errors, tries=3):
+    """Wiederholt bei voruebergehenden Fehlern; der letzte wird weitergegeben."""
+    for attempt in range(tries):
+        try:
+            return action()
+        except errors:
+            if attempt == tries - 1:
+                raise
+            time.sleep(3 * (attempt + 1))
 
 
 def fetch_json(url, headers=None, tries=3, read=json.load):
@@ -33,7 +49,7 @@ def fetch_json(url, headers=None, tries=3, read=json.load):
             if exc.code == 404:
                 return None
             error = exc
-        except (OSError, ValueError) as exc:
+        except NET_ERRORS + (ValueError,) as exc:
             error = exc
         if attempt < tries - 1:
             time.sleep(3 * (attempt + 1))
@@ -124,13 +140,17 @@ class Store:
         if not os.path.exists(os.path.join(self.repo, "HEAD")):
             log("Lade OpenCVE-Datenbasis zum ersten Mal, das dauert laenger ...")
             tmp = self.repo + ".neu"
-            _remove_tree(tmp)
-            if subprocess.run(["git", "clone", "-q", "--bare", "--depth", "1", url, tmp]).returncode:
-                raise SourceError("Download der OpenCVE-Datenbasis fehlgeschlagen")
+
+            def clone():
+                _remove_tree(tmp)
+                if subprocess.run(["git", "clone", "-q", "--bare", "--depth", "1", url, tmp]).returncode:
+                    raise SourceError("Download der OpenCVE-Datenbasis fehlgeschlagen")
+
+            retry(clone, SourceError)
             os.rename(tmp, self.repo)
         elif url:
             log("Hole Aenderungen der OpenCVE-Datenbasis ...")
-            _git(self.repo, "fetch", "-q", "--depth", "1", url, "+HEAD:refs/heads/abgleich")
+            retry(lambda: _git(self.repo, "fetch", "-q", "--depth", "1", url, "+HEAD:refs/heads/abgleich"), SourceError)
             _git(self.repo, "symbolic-ref", "HEAD", "refs/heads/abgleich")
         self.index(log)
 

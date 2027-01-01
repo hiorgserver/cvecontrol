@@ -1,3 +1,4 @@
+import http.client
 import json
 import tempfile
 import unittest
@@ -95,6 +96,20 @@ class Tags(unittest.TestCase):
                 tags.advise(store, [row("app", "1.0.0", None, image="app:1.0.0")], lambda *_: None, registry=reg)
             self.assertEqual(reg.calls, 1)
             store.db.close()
+
+    def test_dropped_connection(self):
+        listed = {"library/app": ["1.0", "1.0.0"]}
+        for drops, problems in ((2, 0), (9, 1)):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch("time.sleep"):
+                store, reg = Store(tmp), FakeRegistry(listed, {"1.0": "1.0.0"})
+                good, errors = reg.tags, [http.client.IncompleteRead(b"")] * drops
+                reg.tags = lambda *a: good(*a) if not errors else self.fail_with(errors.pop())
+                tags.advise(store, [row("app", "1.0.0", None, image="app:1.0.0")], lambda *_: None, registry=reg)
+                self.assertEqual(len(store.problems), problems)
+                store.db.close()
+
+    def fail_with(self, exc):
+        raise exc
 
     def test_paging_stays_on_the_registry(self):
         reg = tags.Registry()

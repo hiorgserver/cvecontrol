@@ -1,0 +1,4 @@
+# Nur der Code kommt ins Image, nie .env, Inventar oder Berichte
+*
+!cveabgleich
+**/__pycache__

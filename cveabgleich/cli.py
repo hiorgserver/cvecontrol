@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from . import arcane, match, report, stacks, tags
+from . import arcane, match, report, stacks, tags, web
 from . import versions as V
 from .env import load_env
 from .images import split_image
@@ -307,11 +307,19 @@ def main(argv=None):
     b.add_argument("--offline", action="store_true", help="nur bereits geladene Daten nutzen")
     t = sub.add_parser("tags", help="Tags empfehlen, unter denen nur Fehlerkorrekturen ankommen")
     t.add_argument("--offline", action="store_true", help="nur bereits geladene Daten nutzen")
+    w = sub.add_parser("web", help="Bericht im Browser anzeigen und aktualisieren (ohne eigene Anmeldung)")
+    w.add_argument("--host", default="127.0.0.1", help="Vorgabe: nur von diesem Rechner aus erreichbar")
+    w.add_argument("--port", type=int, default=8080)
     args = ap.parse_args(argv)
     log = lambda m: print(m, file=sys.stderr)
     try:
         if args.cmd == "arcane":
             return read_arcane(args, log)
+        if args.cmd == "web":
+            options = ["--daten", args.daten, "--produkte", args.produkte, "--stacks", args.stacks]
+            if args.inventar:
+                options += ["--inventar", args.inventar]
+            return web.serve(args.host, args.port, options, args.produkte)
         store = Store(args.daten)
         if args.cmd == "aktualisieren":
             store.update_kb(log)

@@ -12,7 +12,7 @@ import urllib.request
 
 from . import match
 from . import versions as V
-from .sources import SourceError
+from .sources import NET_ERRORS, SourceError, retry
 
 HOSTS = {"docker.io": "registry-1.docker.io", "ghcr.io": "ghcr.io", "quay.io": "quay.io",
          "registry.gitlab.com": "registry.gitlab.com", "docker.n8n.io": "docker.n8n.io"}
@@ -62,8 +62,6 @@ class Registry:
                 if exc.code != 401 or attempt:
                     raise SourceError("%s/%s: HTTP %d" % (host, repo, exc.code))
                 self.tokens[host, repo] = self._token(exc.headers.get("WWW-Authenticate") or "", repo)
-            except OSError as exc:
-                raise SourceError("%s: %s" % (host, getattr(exc, "reason", exc)))
 
     def _token(self, challenge, repo):
         want = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
@@ -75,7 +73,7 @@ class Registry:
         try:
             with urllib.request.urlopen(want["realm"] + "?" + urllib.parse.urlencode(query), timeout=30) as resp:
                 body = json.load(resp)
-        except (OSError, ValueError) as exc:
+        except (urllib.error.HTTPError, ValueError) as exc:
             raise SourceError("%s: Anmeldung fehlgeschlagen (%s)" % (repo, exc))
         return body.get("token") or body.get("access_token") or ""
 
@@ -180,9 +178,12 @@ def advise(store, rows, log=print, offline=False, registry=None):
 
         def one(job):
             try:
-                return load(job)
+                return retry(lambda: load(job), NET_ERRORS)
             except (SourceError, ValueError) as exc:
                 return exc
+            except NET_ERRORS as exc:
+                host, repo = job if isinstance(job[0], str) else job[0]
+                return SourceError("%s/%s: %s" % (host, repo, getattr(exc, "reason", exc)))
 
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             for job, value in zip(todo, pool.map(one, todo)):

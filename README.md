@@ -58,6 +58,50 @@ python3 -m cveabgleich tags
 
 Empfiehlt je Container einen Tag für das Compose, unter dem nur Fehlerkorrekturen ankommen (siehe unten).
 
+```bash
+python3 -m cveabgleich web
+```
+
+Zeigt den Bericht unter `http://127.0.0.1:8080` an. Über „Aktualisieren“ laufen dort `arcane`, `aktualisieren` und `bericht`
+nacheinander.
+
+## Zentral als Docker-Stack
+
+So liegen Zuordnung, Inventar und Bericht nur an einer Stelle. Der Webserver hat **keine eigene Anmeldung**. Die mitgelieferte
+[compose.yml](compose.yml) gibt deshalb keinen Port frei und startet nur, wenn in Traefik eine Anmelde-Middleware
+angegeben ist, z. B. die von authentik.
+
+1. Repo auf dem Server klonen und `.env` anlegen (siehe unten). Zusätzlich `CVECONTROL_HOST` und `AUTH_MIDDLEWARE` eintragen,
+   bei Bedarf `TRAEFIK_NETZ` und `TRAEFIK_ENTRYPOINT`.
+   Holt Traefik Zertifikate je Router, ergänze in `compose.yml` das Label `traefik.http.routers.cvecontrol.tls.certresolver`.
+2. Starten:
+
+```bash
+docker compose up -d --build
+```
+
+3. Vorhandene Dateien einmalig in das Volume übernehmen:
+
+```bash
+docker compose exec -T cvecontrol sh -c 'umask 077; cat > produkte.json' < produkte.json
+```
+
+```bash
+docker compose exec -T cvecontrol sh -c 'umask 077; cat > inventar-arcane.json' < inventar-arcane.json
+```
+
+4. Die Seite öffnen und **Jetzt aktualisieren** wählen. Der erste Lauf lädt die CVE-Daten (rund 850 MB).
+
+Schlägt ein Schritt fehl, läuft der Rest mit den vorhandenen Daten weiter, und die Seite weist darauf hin. Scheitert der
+Bericht selbst, bleibt der bisherige stehen. Die übrigen Befehle gehen auch im Container:
+
+```bash
+docker compose exec cvecontrol python -m cveabgleich --daten /daten/cve zuordnen
+```
+
+Im Volume `daten` liegen auch die von Hand gepflegten Dateien `produkte.json` und `inventar-arcane.json`. Nimm es in die
+Datensicherung auf.
+
 ## Arcane einrichten
 
 Gebaut nach dem Quellcode von Arcane 3.5 und mit einer echten Installation im Einsatz; Version 3 ist Voraussetzung.
@@ -227,6 +271,7 @@ zählen nur, wenn der Eintrag des Melders nicht auswertbar ist: Sie sind davon a
 | `stacks.py`, `stacks.json` | Stack-Regeln, Vergleich mit dem Compose des Herstellers |
 | `tags.py` | Tag-Empfehlungen aus den Registries |
 | `report.py` | Text-, JSON- und HTML-Bericht |
+| `web.py` | Webserver: zeigt den Bericht, startet die Befehle als eigene Prozesse |
 
 Grundsätze:
 

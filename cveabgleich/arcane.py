@@ -12,7 +12,7 @@ from . import match
 from . import versions as V
 from .env import others_can_read
 from .images import split_image
-from .sources import SourceError
+from .sources import NET_ERRORS, SourceError
 
 KEY_FILE = "~/.config/cve-abgleich/arcane.key"
 OCI = "org.opencontainers.image."
@@ -82,7 +82,7 @@ class Client:
             raise SourceError("Arcane %s: HTTP %d %s" % (path, exc.code, hint))
         except ValueError:
             raise SourceError("Arcane %s: Antwort ist kein JSON (Adresse richtig?)" % path)
-        except OSError as exc:
+        except NET_ERRORS as exc:
             raise SourceError("Arcane nicht erreichbar: %s" % getattr(exc, "reason", exc))
 
     def pages(self, path, **query):

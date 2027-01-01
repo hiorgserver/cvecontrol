@@ -126,6 +126,8 @@ def as_dict(rows, problems, stand):
     return {"stand": stand, "hinweise": problems, "eintraege": [entry(r) for r in rows]}
 
 
+BAR = "<!-- leiste -->"  # hier setzt der Webserver seine Kopfzeile ein
+
 CSS = """:root{color-scheme:light dark;--line:#8884;--dim:#777}
 body{font:15px/1.5 system-ui,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem}
 h1{font-size:1.5rem}h2{font-size:1.1rem;margin:2rem 0 .5rem}.dim{color:var(--dim)}
@@ -198,6 +200,6 @@ def as_html(rows, problems, stand):
         parts.append("<div class=dim>%d CVEs geprüft</div></div>" % row["total"])
     notes = "".join("<p class=dim>%s</p>" % e(p) for p in problems)
     return ("<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-            "<title>Upgrade-Rangliste</title><style>%s</style><h1>Upgrade-Rangliste</h1>"
+            "<title>Upgrade-Rangliste</title><style>%s</style><h1>Upgrade-Rangliste</h1>%s"
             "<p class=dim>Stand der OpenCVE-Daten: %s. Ob eine Lücke im konkreten Einsatz ausnutzbar ist, "
-            "wird hier noch nicht bewertet.</p>%s<h2>Hinweise</h2>%s</html>" % (CSS, e(stand), "".join(parts), notes))
+            "wird hier noch nicht bewertet.</p>%s<h2>Hinweise</h2>%s</html>" % (CSS, BAR, e(stand), "".join(parts), notes))

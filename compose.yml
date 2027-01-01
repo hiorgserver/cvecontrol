@@ -1,0 +1,36 @@
+# Einrichtung: siehe README, Abschnitt "Zentral als Docker-Stack". Werte kommen aus .env.
+services:
+  cvecontrol:
+    build: .
+    image: cvecontrol
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      ARCANE_URL: ${ARCANE_URL:?fehlt in .env}
+      ARCANE_API_KEY: ${ARCANE_API_KEY:?fehlt in .env}
+      NVD_API_KEY: ${NVD_API_KEY:-}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - daten:/daten
+    # Bewusst kein "ports": Das Programm hat keine eigene Anmeldung, erreichbar ist es nur über Traefik.
+    networks: [traefik]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${TRAEFIK_NETZ:-traefik}
+      traefik.http.routers.cvecontrol.rule: Host(`${CVECONTROL_HOST:?fehlt in .env}`)
+      traefik.http.routers.cvecontrol.entrypoints: ${TRAEFIK_ENTRYPOINT:-websecure}
+      traefik.http.routers.cvecontrol.tls: "true"
+      traefik.http.routers.cvecontrol.middlewares: ${AUTH_MIDDLEWARE:?fehlt in .env, ohne sie wäre der Bericht öffentlich}
+      traefik.http.services.cvecontrol.loadbalancer.server.port: "8080"
+
+volumes:
+  daten:
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETZ:-traefik}

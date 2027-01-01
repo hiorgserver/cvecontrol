@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import subprocess
@@ -5,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from cveabgleich import cli, match, report, versions as V
-from cveabgleich.sources import Store
+from cveabgleich import cli, match, report, sources, versions as V
+from cveabgleich.sources import SourceError, Store
 
 P = V.parse
 
@@ -180,6 +181,20 @@ class EndToEnd(unittest.TestCase):
         os.makedirs(self.src + "/2026", exist_ok=True)
         with open("%s/2026/%s.json" % (self.src, rec["cve"]), "w") as f:
             json.dump(rec, f)
+
+    def test_interrupted_downloads_are_repeated(self):
+        broken = mock.Mock(side_effect=http.client.IncompleteRead(b""))
+        with mock.patch("time.sleep"), mock.patch("urllib.request.urlopen"):
+            with self.assertRaises(SourceError):
+                sources.fetch_json("https://example.com/", read=broken)
+            self.assertEqual(broken.call_count, 3)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("time.sleep"):
+            store = Store(tmp)
+            runs = [mock.Mock(returncode=128)] * 3
+            with mock.patch("subprocess.run", side_effect=runs) as run, self.assertRaises(SourceError):
+                store.update_kb(lambda *_: None, "https://example.com/kb.git")
+            self.assertEqual(run.call_count, 3)
+            store.db.close()
 
     def test_update_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
